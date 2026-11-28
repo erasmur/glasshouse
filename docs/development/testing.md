@@ -165,7 +165,7 @@ one for the app, the mode marked as adjusted, Before and After switching
 between the two without marking the mode before, a second Apply keeping the
 first Before, greyed settings left alone, a written picture mode the TV
 describes as inactive, as a C3 does, a comparison kept to its own input and
-dynamic range, and HDR's and Game's choices.
+dynamic range, and HDR's and Game's choices, HGIG for HDR Game alone.
 
 The TV dashboard check adjusts two picture sliders before the first write
 answers. Both changes must be sent, including when the first write is refused

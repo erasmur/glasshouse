@@ -7,7 +7,8 @@
  * LG's own processing off and the mode's reference levels. OLED Light, gamma
  * and colour temperature stay the mode's own: the room's light decides the
  * first, and LG greys out the others in Filmmaker Mode. A Game picture mode is
- * kept, for its low input lag. White balance and colour management are a
+ * kept, for its low input lag, and in HDR gets HGIG, which leaves tone mapping
+ * to a console or PC calibrated for the panel. White balance and colour management are a
  * calibration's and are left alone.
  *
  * What was replaced is kept in picture-compare.json with the input and dynamic
@@ -97,13 +98,15 @@ function recommendedMode(modeRow) {
   return current;
 }
 
-// The recommended value of each setting the TV offers, for a dynamic range.
-function recommendedValues(dynamicRange) {
+// The recommended value of each setting the TV offers, for a dynamic range
+// and the picture mode to be used.
+function recommendedValues(dynamicRange, mode) {
   var out = {};
   var k;
   for (k in REFERENCE) out[k] = REFERENCE[k];
   var extra = dynamicRange === 'sdr' ? SDR : HDR;
   for (k in extra) out[k] = extra[k];
+  if (dynamicRange !== 'sdr' && /game/i.test(mode || '')) out.hdrDynamicToneMapping = 'HGIG';
   return out;
 }
 
@@ -156,7 +159,8 @@ function optimize(cb) {
   readPicture(function (pic) {
     if (!pic) return done({ ok: false, error: msg('srv.picOpt.unreadable', 'The picture settings could not be read.') });
     var dim = pic.dimension;
-    var target = recommendedValues(dim.dynamicRange);
+    var mode = recommendedMode(pic.mode);
+    var target = recommendedValues(dim.dynamicRange, mode);
     // Optimizing again while After is on keeps the first Before.
     var kept = stateFor(dim);
     var before;
@@ -168,7 +172,7 @@ function optimize(cb) {
         if (r && r.active !== false) before.values[id] = rowValue(r);
       });
     }
-    var after = { mode: recommendedMode(pic.mode), values: target };
+    var after = { mode: mode, values: target };
     applySnapshot(after, function (r) {
       if (!r.ok) return done(r);
       var state = { input: dim.input, dynamicRange: dim.dynamicRange, before: before, after: after, showing: 'after' };

@@ -125,12 +125,16 @@ tv.range = 'hdr';
 assert.strictEqual(status(), null);
 console.log('  ✓ a comparison is for its own input and dynamic range');
 
-// 5. HDR's reference contrast is the panel's full; a Game mode stays Game
+// 5. HDR's reference contrast is the panel's full; a Game mode stays Game,
+//    with HGIG in HDR
 assert.strictEqual(opt.recommendedValues('hdr').contrast, 100);
 assert.strictEqual(opt.recommendedValues('hdr').peakBrightness, undefined);
+assert.strictEqual(opt.recommendedValues('hdr', 'hdrGame').hdrDynamicToneMapping, 'HGIG');
+assert.strictEqual(opt.recommendedValues('hdr', 'hdrFilmMaker').hdrDynamicToneMapping, undefined);
+assert.strictEqual(opt.recommendedValues('sdr', 'game').hdrDynamicToneMapping, undefined);
 assert.strictEqual(opt.recommendedMode({ value: 'hdrGame', choices: [{ value: 'hdrFilmMaker' }, { value: 'hdrGame' }] }), 'hdrGame');
 assert.strictEqual(opt.recommendedMode({ value: 'dolbyHdrVivid', choices: [{ value: 'dolbyHdrCinemaBright' }, { value: 'dolbyHdrCinema' }] }), 'dolbyHdrCinema');
-console.log('  ✓ HDR and Game get their own');
+console.log('  ✓ HDR and Game get their own, HGIG for HDR Game');
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('test-picture-optimize.js passed');

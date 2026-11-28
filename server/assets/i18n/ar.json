@@ -4014,7 +4014,7 @@
  "inputs.banner.close": {"from": "Close the input banner at once", "text": "إغلاق شريط الإدخال فورًا"},
  "inputs.banner.closeDesc": {"from": "Switching to an HDMI input shows LG’s banner with its name for 5 seconds, and until it goes the remote does not reach the device. With this on, Glasshouse closes it 2 seconds in, so the remote works on the device straight away. Only for inputs with a device that the TV controls over HDMI-CEC (SIMPLINK).", "text": "عند التبديل إلى مدخل HDMI يعرض LG شريطًا باسمه لمدة 5 ثوانٍ، وحتى يختفي لا يصل جهاز التحكم إلى الجهاز. عند التفعيل يغلقه Glasshouse بعد ثانيتين، فيعمل جهاز التحكم على الجهاز مباشرة. فقط للمداخل التي عليها جهاز يتحكم به التلفاز عبر HDMI-CEC (SIMPLINK)."},
  "pic.optimize.title": {"text": "الإعدادات الموصى بها", "from": "Recommended settings"},
- "pic.optimize.desc": {"text": "وضع Filmmaker مع إيقاف معالجة LG الخاصة، لعرض الصورة كما أُعدّت في الأصل. تُحفظ الإعدادات التي يستبدلها، فيتبدّل «قبل» و«بعد» بينهما.", "from": "Filmmaker Mode with LG’s own processing off, for the picture as it was mastered. The settings it replaces are kept, so Before and After switch between them."},
+ "pic.optimize.desc": {"text": "وضع Filmmaker مع إيقاف معالجة LG الخاصة، لعرض الصورة كما أُعدّت في الأصل. يبقى وضع الألعاب، لتأخّر الإدخال المنخفض فيه، مع HGIG في HDR. تُحفظ الإعدادات التي يستبدلها، فيتبدّل «قبل» و«بعد» بينهما.", "from": "Filmmaker Mode with LG’s own processing off, for the picture as it was mastered. A Game mode stays, for its low input lag, with HGIG in HDR. The settings it replaces are kept, so Before and After switch between them."},
  "pic.optimize.apply": {"text": "تطبيق", "from": "Apply"},
  "pic.compare": {"text": "مقارنة", "from": "Compare"},
  "pic.compare.before": {"text": "قبل", "from": "Before"},

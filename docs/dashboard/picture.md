@@ -33,7 +33,9 @@ TruMotion are switched off, brightness, colour and tint go to their reference
 levels, Smooth Gradation to Low, and in SDR contrast to 85 and colour gamut to
 Auto. OLED Light, gamma and colour temperature stay the mode's own, as the
 room decides the first and LG greys out the others in Filmmaker Mode. A Game
-picture mode is kept, for its low input lag, with the same processing off.
+picture mode is kept, for its low input lag, with the same processing off,
+and in HDR gets HGIG, which leaves tone mapping to a console or PC whose HDR
+calibration has been run.
 Settings the TV greys out are left alone.
 
 The settings it replaces are kept, and **Before** and **After** then switch

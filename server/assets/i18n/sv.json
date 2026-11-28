@@ -4088,7 +4088,7 @@
  "srv.remoteKeys.lgHome": {"from": "LG's Home", "text": "LG:s Home"},
  "srv.remoteKeys.dashboard": {"from": "Glasshouse dashboard", "text": "Glasshouse-dashboarden"},
  "pic.optimize.title": {"from": "Recommended settings", "text": "Rekommenderade inställningar"},
- "pic.optimize.desc": {"from": "Filmmaker Mode with LG’s own processing off, for the picture as it was mastered. The settings it replaces are kept, so Before and After switch between them.", "text": "Filmmaker Mode med LG:s egen bildbehandling avstängd, för bilden som den mastrades. Inställningarna den ersätter sparas, så Före och Efter växlar mellan dem."},
+ "pic.optimize.desc": {"from": "Filmmaker Mode with LG’s own processing off, for the picture as it was mastered. A Game mode stays, for its low input lag, with HGIG in HDR. The settings it replaces are kept, so Before and After switch between them.", "text": "Filmmaker Mode med LG:s egen bildbehandling avstängd, för bilden som den mastrades. Ett spelläge behålls, för sin låga fördröjning, med HGIG i HDR. Inställningarna den ersätter sparas, så Före och Efter växlar mellan dem."},
  "pic.optimize.apply": {"from": "Apply", "text": "Använd"},
  "pic.compare": {"from": "Compare", "text": "Jämför"},
  "pic.compare.before": {"from": "Before", "text": "Före"},
