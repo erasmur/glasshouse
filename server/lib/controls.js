@@ -108,6 +108,8 @@ var inputBar = null;
 var appsModule = null;
 /** @type {typeof import('./lgsettings')} */
 var lgSettings = null;
+/** @type {typeof import('./picture-optimize')} */
+var pictureOptimize = null;
 /** @type {typeof import('./updater')} */
 var updater = null;
 /** @type {typeof import('./updateask')} */
@@ -987,6 +989,12 @@ function doControl(action, value, cb) {
         cb(r);
       });
 
+    // The Picture tab's recommended settings: 'optimize' applies them, and
+    // 'before' and 'after' switch between them and those they replaced.
+    case 'pictureCompare':
+      if (value === 'optimize') return pictureOptimize.optimize(cb);
+      return pictureOptimize.show(value, cb);
+
     case 'piccap':
       // PicCap's screen capture, which feeds an ambient light.
       if (!piccap) return cb({ ok: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') });
@@ -1623,6 +1631,7 @@ function init(opts) {
   if (opts.inputBar) inputBar = opts.inputBar;
   if (opts.apps) appsModule = opts.apps;
   if (opts.lgSettings) lgSettings = opts.lgSettings;
+  if (opts.pictureOptimize) pictureOptimize = opts.pictureOptimize;
   if (opts.updater) updater = opts.updater;
   if (opts.updateAsk) updateAsk = opts.updateAsk;
   if (opts.inputBanner) inputBanner = opts.inputBanner;

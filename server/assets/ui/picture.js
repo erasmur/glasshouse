@@ -112,12 +112,13 @@ function renderPicture(d, fromPoll) {
   if (d.available === false) return;
   // A poll that finds nothing new leaves the page alone, and one that does
   // waits while a control is in use, so a slider is not redrawn under a drag.
-  const shown = JSON.stringify([d.rows, d.dimension, d.writable]);
+  const shown = JSON.stringify([d.rows, d.dimension, d.writable, d.compare]);
   if (fromPoll && shown === pictureShown) return;
   if (fromPoll && document.activeElement && document.activeElement.closest('#picpane select, #picpane input')) return;
   pictureShown = shown;
 
   const rows = d.rows || [];
+  renderPictureCompare(d);
   // Shown once the settings are on the page, not alone while they load.
   if (q('pic-export-table')) q('pic-export-table').hidden = !rows.length;
   const mode = rows.find(r => r.id === 'pictureMode');
@@ -159,6 +160,31 @@ function renderPicture(d, fromPoll) {
   q('pic-groups').innerHTML = html;
   open.forEach(f => { const x = q('pic-groups').querySelector('details[data-fold="' + f + '"]'); if (x) x.open = true; });
   if (!d.writable) q('picpane').querySelectorAll('button[data-lgs],select[data-lgs],input[data-lgs]').forEach(el => { el.disabled = true; });
+}
+
+// Apply while nothing is kept for this picture; Before and After once it is.
+function renderPictureCompare(d) {
+  if (!q('pic-optimize')) return;
+  q('pic-optimize').hidden = !d.writable || !(d.rows || []).length;
+  const showing = d.compare && d.compare.showing;
+  q('pic-compare').hidden = !showing;
+  q('pic-optimize-btn').hidden = !!showing;
+  q('pic-compare').querySelectorAll('[data-pic-show]').forEach(b => {
+    const on = b.dataset.picShow === showing;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+async function pictureCompare(which) {
+  const buttons = q('pic-optimize').querySelectorAll('button');
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    await sendCommand('pictureCompare', which);
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+    loadPicture();
+  }
 }
 
 // Greyed out for the mode or what is on screen, with no reason of its own.

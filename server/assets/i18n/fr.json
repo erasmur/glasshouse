@@ -4012,5 +4012,11 @@
  "audio.bar.tvVolume": {"from": "TV-reported volume: {value}", "text": "Volume indiqué par le téléviseur: {value}"},
  "inputs.banner": {"from": "Input banner", "text": "Bandeau d’entrée"},
  "inputs.banner.close": {"from": "Close the input banner at once", "text": "Fermer tout de suite le bandeau d’entrée"},
- "inputs.banner.closeDesc": {"from": "Switching to an HDMI input shows LG’s banner with its name for 5 seconds, and until it goes the remote does not reach the device. With this on, Glasshouse closes it 2 seconds in, so the remote works on the device straight away. Only for inputs with a device that the TV controls over HDMI-CEC (SIMPLINK).", "text": "En passant sur une entrée HDMI, LG affiche un bandeau avec son nom pendant 5 secondes, et tant qu’il est là la télécommande n’atteint pas l’appareil. Activé, Glasshouse le ferme au bout de 2 secondes, et la télécommande pilote l’appareil aussitôt. Seulement pour les entrées avec un appareil que la TV pilote en HDMI-CEC (SIMPLINK)."}
+ "inputs.banner.closeDesc": {"from": "Switching to an HDMI input shows LG’s banner with its name for 5 seconds, and until it goes the remote does not reach the device. With this on, Glasshouse closes it 2 seconds in, so the remote works on the device straight away. Only for inputs with a device that the TV controls over HDMI-CEC (SIMPLINK).", "text": "En passant sur une entrée HDMI, LG affiche un bandeau avec son nom pendant 5 secondes, et tant qu’il est là la télécommande n’atteint pas l’appareil. Activé, Glasshouse le ferme au bout de 2 secondes, et la télécommande pilote l’appareil aussitôt. Seulement pour les entrées avec un appareil que la TV pilote en HDMI-CEC (SIMPLINK)."},
+ "pic.optimize.title": {"from": "Recommended settings", "text": "Réglages recommandés"},
+ "pic.optimize.desc": {"from": "Filmmaker Mode with LG’s own processing off, for the picture as it was mastered. The settings it replaces are kept, so Before and After switch between them.", "text": "Le mode Filmmaker avec le traitement propre à LG désactivé, pour l’image telle qu’elle a été masterisée. Les réglages remplacés sont conservés, et Avant et Après passent de l’un à l’autre."},
+ "pic.optimize.apply": {"from": "Apply", "text": "Appliquer"},
+ "pic.compare": {"from": "Compare", "text": "Comparer"},
+ "pic.compare.before": {"from": "Before", "text": "Avant"},
+ "pic.compare.after": {"from": "After", "text": "Après"}
 }

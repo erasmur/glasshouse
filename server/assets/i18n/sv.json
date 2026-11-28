@@ -4086,5 +4086,11 @@
  "pic.mode.gallery": {"from": "Gallery", "text": "Galleri"},
  "srv.remoteKeys.glasshouseHome": {"from": "Glasshouse Home", "text": "Glasshouse Home"},
  "srv.remoteKeys.lgHome": {"from": "LG's Home", "text": "LG:s Home"},
- "srv.remoteKeys.dashboard": {"from": "Glasshouse dashboard", "text": "Glasshouse-dashboarden"}
+ "srv.remoteKeys.dashboard": {"from": "Glasshouse dashboard", "text": "Glasshouse-dashboarden"},
+ "pic.optimize.title": {"from": "Recommended settings", "text": "Rekommenderade inställningar"},
+ "pic.optimize.desc": {"from": "Filmmaker Mode with LG’s own processing off, for the picture as it was mastered. The settings it replaces are kept, so Before and After switch between them.", "text": "Filmmaker Mode med LG:s egen bildbehandling avstängd, för bilden som den mastrades. Inställningarna den ersätter sparas, så Före och Efter växlar mellan dem."},
+ "pic.optimize.apply": {"from": "Apply", "text": "Använd"},
+ "pic.compare": {"from": "Compare", "text": "Jämför"},
+ "pic.compare.before": {"from": "Before", "text": "Före"},
+ "pic.compare.after": {"from": "After", "text": "Efter"}
 }

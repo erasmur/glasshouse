@@ -775,6 +775,12 @@ describes them as visible and active and keeps written values, yet green at
 Expert the same adjustment did. A B8 (webOS 4.4.3) offers `dynamicColor` only
 `off` to `high`.
 
+On a C3 (OLED42C31LA, webOS 10.3.1) on HDMI 1 in SDR, in Eco and Filmmaker
+alike, `getSystemSettingDesc` described `pictureMode` and `energySaving` as
+`ui.active: false`, yet `setSystemSettings {pictureMode: 'filmMaker'}` took
+and the picture changed. The flag is not a guard on writing the mode there.
+Filmmaker Mode answered `gamma: 'high2'` against Eco's `high1`, its own.
+
 ## The TV's 12 or 24 hour clock (webOS 4.4, 7.6, 9.2)
 
 `com.webos.service.systemservice/getPreferences` with `keys: ["timeFormat"]`

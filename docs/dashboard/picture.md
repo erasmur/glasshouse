@@ -23,6 +23,24 @@ the tab shows within a few seconds.
 A change marks the mode as adjusted, as LG's menu does, so LG's own **Reset**
 puts it back.
 
+## Recommended settings
+
+On the web dashboard, **Apply** under **Recommended settings** sets the picture
+on screen as it was mastered: Filmmaker Mode where the TV offers it, else
+Cinema, else ISF Expert (Bright), with LG's own processing off. Dynamic
+contrast, dynamic colour, Super Resolution, noise reduction, sharpening and
+TruMotion are switched off, brightness, colour and tint go to their reference
+levels, Smooth Gradation to Low, and in SDR contrast to 85 and colour gamut to
+Auto. OLED Light, gamma and colour temperature stay the mode's own, as the
+room decides the first and LG greys out the others in Filmmaker Mode. A Game
+picture mode is kept, for its low input lag, with the same processing off.
+Settings the TV greys out are left alone.
+
+The settings it replaces are kept, and **Before** and **After** then switch
+between the two, for the same input and dynamic range: HDMI 1 in SDR is kept
+apart from HDMI 1 in HDR or an app. Applying again while After is on keeps
+the first Before.
+
 ## Export current settings
 
 On the web dashboard, **Export JSON** downloads the picture settings for what is on screen now, as the TV reports them, including aspect ratio, Just Scan and TruMotion for that app or input. Nothing on the TV changes. The file is for keeping or comparing; it cannot be loaded back.

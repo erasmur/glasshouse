@@ -702,6 +702,22 @@
     </div>
     <div class="pic-mode-ctl" id="pic-mode-ctl" data-reload="loadPicture"></div>
   </div>
+  <!-- Recommended settings for the picture on screen, and Before and After to compare them with those they replaced -->
+  <div class="prot-table pic-optimize" id="pic-optimize" hidden>
+    <div class="prot-row">
+      <div class="prot-main">
+        <div class="prot-title" data-t="pic.optimize.title">Recommended settings</div>
+        <div class="prot-desc" data-t="pic.optimize.desc">Filmmaker Mode with LG&rsquo;s own processing off, for the picture as it was mastered. The settings it replaces are kept, so Before and After switch between them.</div>
+      </div>
+      <div class="prot-status">
+        <div class="theme-seg" id="pic-compare" role="group" aria-label="Compare" data-t-aria-label="pic.compare" hidden>
+          <button type="button" data-pic-show="before" onclick="pictureCompare('before')" data-t="pic.compare.before">Before</button><button type="button"
+            data-pic-show="after" onclick="pictureCompare('after')" data-t="pic.compare.after">After</button>
+        </div>
+        <button type="button" class="pill idle" id="pic-optimize-btn" onclick="pictureCompare('optimize')" data-t="pic.optimize.apply">Apply</button>
+      </div>
+    </div>
+  </div>
   <div id="pic-groups" data-reload="loadPicture"></div>
   <div id="pic-export-table" hidden>
     <div class="pv-sec pic-sec" data-t="pic.group.export">Export</div>

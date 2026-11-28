@@ -71,6 +71,8 @@ var oledModule = null;
 var privacyModule = null;
 /** @type {typeof import('./lgsettings')} */
 var lgSettingsModule = null;
+/** @type {typeof import('./picture-optimize')} */
+var pictureOptimizeModule = null;
 /** @type {typeof import('./audio')} */
 var audioModule = null;
 /** @type {typeof import('./btaudio')} */
@@ -2790,7 +2792,8 @@ function handleRequest(req, res) {
     return lgSettingsModule.collect('picture', function (r) {
       // available false where the TV offers none: both dashboards then leave the tab out.
       send(res, 200, JSON.stringify({ ok: true, available: r.rows.length > 0, writable: !!config.allowControl, rows: r.rows,
-        dimension: r.dimensions.picture || null, inputs: telemetryModule.inputNameMap }));
+        dimension: r.dimensions.picture || null, inputs: telemetryModule.inputNameMap,
+        compare: pictureOptimizeModule ? pictureOptimizeModule.status(r.dimensions.picture) : null }));
     }, 4000);
   }
 
@@ -3343,6 +3346,7 @@ function init(opts) {
   if (opts.oled) oledModule = opts.oled;
   if (opts.privacy) privacyModule = opts.privacy;
   if (opts.lgSettings) lgSettingsModule = opts.lgSettings;
+  if (opts.pictureOptimize) pictureOptimizeModule = opts.pictureOptimize;
   if (opts.audio) audioModule = opts.audio;
   if (opts.btAudio) btAudioModule = opts.btAudio;
   if (opts.game) gameModule = opts.game;

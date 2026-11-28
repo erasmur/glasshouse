@@ -874,6 +874,87 @@ function set(id, value, cb) {
   }
 }
 
+/*
+ * Several Picture rows at once, { id: value } as set takes them, for the
+ * picture on screen: one description and one write for each store. A change
+ * kept for the mode marks it as adjusted, as set does; one kept for the app,
+ * such as TruMotion, does not, so putting the settings before back leaves
+ * their mode unmarked. The picture mode is not one
+ * of them, since the others are kept for each mode. A row the TV hides, greys
+ * out or does not take the value for is left as it is and named in skipped.
+ */
+function setPicture(values, cb) {
+  var rows = [];
+  var skipped = [];
+  Object.keys(values).forEach(function (id) {
+    var r = rowById(id);
+    if (r && r.section === 'picture' && r.id !== 'pictureMode') rows.push(r);
+    else skipped.push(id);
+  });
+  if (!rows.length) return cb({ ok: true, skipped: skipped });
+  var stores = [];
+  rows.forEach(function (r) { if (stores.indexOf(storeOf(r)) === -1) stores.push(storeOf(r)); });
+  var writes = [];
+  var appId = null;
+  foregroundApp(0, function (id) {
+    appId = id;
+    luna('com.webos.service.settings/getSystemSettings', { category: 'picture', keys: ['pictureMode', 'pictureSettingModified'] }, function (cur) {
+      if (cur && cur.dimension && cur.dimension.input === 'gallery') {
+        return cb({ ok: false, error: msg('srv.lgs.galleryLocked', 'The picture is locked while Gallery is on screen.') });
+      }
+      describeNext(0, (cur && cur.settings) || {});
+    });
+  });
+
+  function describeNext(i, now) {
+    if (i >= stores.length) return writeNext(0);
+    var own = rows.filter(function (r) { return storeOf(r) === stores[i]; });
+    var perApp = own[0].perApp;
+    if (perApp && !appId) {
+      own.forEach(function (r) { skipped.push(r.id); });
+      return describeNext(i + 1, now);
+    }
+    var ask = { category: own[0].category, keys: own.map(function (r) { return r.key; }) };
+    if (perApp) ask.app_id = appId;
+    luna('com.webos.service.settings/getSystemSettingDesc', ask, function (d) {
+      var descs = {};
+      ((d && d.results) || []).forEach(function (x) { descs[x.key] = describe(x); });
+      var settings = {};
+      var marks = false;
+      own.forEach(function (r) {
+        var desc = descs[r.key];
+        var stored = desc && desc.visible && desc.active ? valueToStore(r, values[r.id], desc) : undefined;
+        if (stored === undefined) return skipped.push(r.id);
+        settings[r.key] = stored;
+        if (r.modified) marks = true;
+      });
+      var marked = now.pictureSettingModified;
+      if (!perApp && marks && now.pictureMode && marked && typeof marked === 'object' && marked[now.pictureMode] !== true) {
+        var copy = {};
+        for (var m in marked) copy[m] = marked[m];
+        copy[now.pictureMode] = true;
+        settings.pictureSettingModified = copy;
+      }
+      if (Object.keys(settings).length) writes.push(perApp ? { category: ask.category, settings: settings, current_app: true } : { category: ask.category, settings: settings });
+      describeNext(i + 1, now);
+    });
+  }
+
+  function writeNext(i) {
+    if (i >= writes.length) {
+      clearLunaCache();
+      return cb({ ok: true, skipped: skipped });
+    }
+    luna('com.webos.service.settings/setSystemSettings', writes[i], function (res) {
+      if (!(res && res.returnValue)) {
+        clearLunaCache();
+        return cb({ ok: false, error: msg('srv.lgs.refused', 'The TV did not take the change.') });
+      }
+      writeNext(i + 1);
+    });
+  }
+}
+
 function reapply(cb) {
   cb = cb || function () {};
   var held = readHeld();
@@ -918,6 +999,7 @@ module.exports = {
   collect: collect,
   exportPicture: exportPicture,
   set: set,
+  setPicture: setPicture,
   reapply: reapply,
   ROWS: ROWS
 };

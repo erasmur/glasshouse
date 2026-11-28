@@ -158,6 +158,15 @@ Selection and is greyed out in Game mode. Sound settings read again by name
 win over the whole category's, only keys the whole read returned are named,
 and a failed named read leaves the category's values.
 
+`test-picture-optimize.js` checks Recommended settings against a TV that keeps
+its picture settings for each mode and TruMotion for each app: Filmmaker Mode
+set first, then only the values that differ, in one write for the mode and
+one for the app, the mode marked as adjusted, Before and After switching
+between the two without marking the mode before, a second Apply keeping the
+first Before, greyed settings left alone, a written picture mode the TV
+describes as inactive, as a C3 does, a comparison kept to its own input and
+dynamic range, and HDR's and Game's choices.
+
 The TV dashboard check adjusts two picture sliders before the first write
 answers. Both changes must be sent, including when the first write is refused
 or its connection fails. With no picture settings offered, neither dashboard

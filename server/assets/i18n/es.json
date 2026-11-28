@@ -4012,5 +4012,11 @@
  "audio.bar.tvVolume": {"from": "TV-reported volume: {value}", "text": "Volumen indicado por el televisor: {value}"},
  "inputs.banner": {"from": "Input banner", "text": "Banner de entrada"},
  "inputs.banner.close": {"from": "Close the input banner at once", "text": "Cerrar el banner de entrada al instante"},
- "inputs.banner.closeDesc": {"from": "Switching to an HDMI input shows LG’s banner with its name for 5 seconds, and until it goes the remote does not reach the device. With this on, Glasshouse closes it 2 seconds in, so the remote works on the device straight away. Only for inputs with a device that the TV controls over HDMI-CEC (SIMPLINK).", "text": "Al cambiar a una entrada HDMI, LG muestra un banner con su nombre durante 5 segundos y, hasta que desaparece, el mando no llega al dispositivo. Con esto activado, Glasshouse lo cierra a los 2 segundos y el mando controla el dispositivo enseguida. Solo para entradas con un dispositivo que la TV controla por HDMI-CEC (SIMPLINK)."}
+ "inputs.banner.closeDesc": {"from": "Switching to an HDMI input shows LG’s banner with its name for 5 seconds, and until it goes the remote does not reach the device. With this on, Glasshouse closes it 2 seconds in, so the remote works on the device straight away. Only for inputs with a device that the TV controls over HDMI-CEC (SIMPLINK).", "text": "Al cambiar a una entrada HDMI, LG muestra un banner con su nombre durante 5 segundos y, hasta que desaparece, el mando no llega al dispositivo. Con esto activado, Glasshouse lo cierra a los 2 segundos y el mando controla el dispositivo enseguida. Solo para entradas con un dispositivo que la TV controla por HDMI-CEC (SIMPLINK)."},
+ "pic.optimize.title": {"text": "Ajustes recomendados", "from": "Recommended settings"},
+ "pic.optimize.desc": {"text": "Filmmaker Mode con el procesado propio de LG desactivado, para ver la imagen tal como se masterizó. Los ajustes que sustituye se guardan, así que Antes y Después alternan entre ambos.", "from": "Filmmaker Mode with LG’s own processing off, for the picture as it was mastered. The settings it replaces are kept, so Before and After switch between them."},
+ "pic.optimize.apply": {"text": "Aplicar", "from": "Apply"},
+ "pic.compare": {"text": "Comparar", "from": "Compare"},
+ "pic.compare.before": {"text": "Antes", "from": "Before"},
+ "pic.compare.after": {"text": "Después", "from": "After"}
 }

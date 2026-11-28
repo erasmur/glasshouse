@@ -2197,6 +2197,8 @@ button.tools-jump:active{background:var(--w80)}
   letter-spacing:-.01em;color:var(--w100);overflow-wrap:anywhere}
 .pic-scope{font-size:14px;line-height:1.5;color:var(--w60);max-width:62ch;margin-top:14px}
 .pic-mode-ctl .pill-sel{min-width:200px}
+.pic-optimize{margin-bottom:clamp(24px,3vw,34px)}
+.pic-optimize .prot-status{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .pic-kicker{margin-bottom:12px}
 .pic-off-note{margin:-14px 0 6px}
 #picpane .prot-row.pic-off .prot-title{color:var(--w60)}
