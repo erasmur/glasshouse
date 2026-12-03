@@ -37,7 +37,7 @@ Home, Back, volume, mute and power cannot be changed.
 | **Home** | Opens Glasshouse Home where it has taken LG's Home's place, and LG's Home otherwise. |
 | **Screen off** | Turns the picture off while the sound plays on. Any button turns it back on. |
 | **Brightness up** / **Brightness down** | Steps the panel brightness, and shows a level bar. See [Brightness keys](#brightness-keys). |
-| **Night mode** | Covers the whole screen in black, and the same button uncovers it. The app and its sound carry on, and on an OLED the black pixels are off. The screen is uncovered when the TV is switched off. Not on webOS 11. |
+| **Night mode** | Covers the whole screen in black, and the same button uncovers it. See [Night mode](#night-mode). |
 | **Power off** | Puts the TV in standby when the button is let go. On a Magic Remote's radio buttons, this turns one TV off without the infrared reaching another beside it. |
 | **Ambient light** | Turns [PicCap](../piccap.md)'s capture on or off. Offered where PicCap is installed. |
 | **Buttons** | Acts as **OK**, or sends **Play**, **Pause**, **Stop**, **Rewind**, **Fast forward**, **Volume up**, **Volume down** or **Mute**. Volume repeats while held, and works a soundbar on HDMI ARC. |
@@ -64,6 +64,19 @@ The tab lists the buttons the TV's software knows, which can be more than your r
 Each press shows the level in Glasshouse's own bar. **Level bar style** chooses its look: vertical at the right edge like the TV's volume bar, horizontal low on the screen, or **No bar**. Both settings are under **Brightness key settings**, at the bottom of the tab, once a button is set to Brightness.
 
 On Glasshouse Home, a channel key set to Brightness steps the [Home Assistant tile](home.md) in focus instead, where that tile can step.
+
+### Night mode
+
+**Night mode** covers the whole screen in black. The app and its sound carry on, and on an OLED the black pixels are off. A button set to it switches it on and off, and so does the API, without any button set:
+
+```sh
+curl -X POST -H 'Authorization: Bearer YOUR_TOKEN' -H 'Content-Type: application/json' \
+  -d '{"nightMode":"toggle"}' http://TV_ADDRESS:8080/api/remotekeys
+```
+
+`"toggle"` can be `true` or `false` instead, and the answer says which it is now: `{"ok":true,"on":true}`. Leave out the `Authorization` header where no token is set. On a Mac, the Shortcuts app runs this with a **Run Shell Script** action, which a keyboard shortcut can then start.
+
+The screen is uncovered when the TV is switched off and when Glasshouse restarts. Night mode needs webOS 10 or earlier, and the first time the API switches it on with no button set, the TV's key handling reloads once.
 
 ### Channel keys
 

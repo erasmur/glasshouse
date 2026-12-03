@@ -2433,6 +2433,7 @@
  "srv.remoteKeys.screenOff": {"text": "إيقاف الشاشة", "from": "Screen off"},
  "srv.remoteKeys.piccap": {"from": "Ambient light", "text": "الإضاءة المحيطة"},
  "srv.remoteKeys.nightMode": {"from": "Night mode", "text": "الوضع الليلي"},
+ "srv.remoteKeys.noNightMode": {"from": "Night mode needs the key filter of webOS 10 or earlier", "text": "يحتاج الوضع الليلي إلى مرشح المفاتيح في webOS 10 أو أقدم"},
  "srv.remoteKeys.homeAssistant": {"text": "Home Assistant", "from": "Home Assistant"},
  "apps.remoteKeys.toHomeAssistant": {"text": "إلى Home Assistant", "from": "To Home Assistant"},
  "srv.remoteKeys.notReported": {"text": "لا يستقبل Home Assistant ضغطات هذا الزر", "from": "Home Assistant does not receive this key's presses"},

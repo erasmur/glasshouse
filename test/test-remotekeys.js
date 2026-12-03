@@ -382,20 +382,69 @@ step(function (next) {
     f.handle(1004, true, false);
     f.power('Active Standby');
     assert.strictEqual(item.visible, false, 'hidden when the TV leaves Active');
-    // A newer copy of the filter takes over the item an earlier one made.
+    // A newer copy of the filter takes over the item an earlier one made, as
+    // the server has it from the earlier copy's report.
     f.handle(1004, true, false);
-    var f2 = loadFilter(null, night.extra);
-    f2.handle(1004, true, false);
-    assert.strictEqual(night.host.children.length, 1);
-    assert.strictEqual(item.visible, false, 'a press after the chain is written again hides it');
-    rk.getRemoteKeys(guard(function (r) {
-      var red = r.keys.filter(function (k) { return k.key === 'red'; })[0];
-      assert.strictEqual(red.opens, 'Night mode');
-      rk.setRemoteKey('red', 'lg', '', guard(function () {
-        f2.tell(tv.keys);
-        assert.strictEqual(night.host.children.length, 0, 'taken off once no key is set to it');
-        console.log('  ✓ a key set to Night mode shows and hides a black item over the screen, hidden at standby and taken off with the key');
-        next();
+    rk.nightFromFilter(true, guard(function (ok) {
+      assert.strictEqual(ok, true);
+      var f2 = loadFilter(null, night.extra);
+      assert.strictEqual(item.visible, true, 'still shown after the chain is written again');
+      f2.handle(1004, true, false);
+      assert.strictEqual(night.host.children.length, 1);
+      assert.strictEqual(item.visible, false, 'and the next press hides it');
+      rk.nightFromFilter(false, guard(function () {
+        rk.getRemoteKeys(guard(function (r) {
+          var red = r.keys.filter(function (k) { return k.key === 'red'; })[0];
+          assert.strictEqual(red.opens, 'Night mode');
+          rk.setRemoteKey('red', 'lg', '', guard(function () {
+            f2.tell(tv.keys);
+            assert.strictEqual(night.host.children.length, 0, 'taken off once no key is set to it');
+            console.log('  ✓ a key set to Night mode shows and hides a black item over the screen, hidden at standby and taken off with the key');
+            next();
+          }));
+        }));
+      }));
+    }));
+  }));
+});
+
+// Night mode from the API, with no key set to it: the filter follows `night`
+// in the configd value, and tells the server what a key's press changed.
+step(function (next) {
+  rk.setNightMode('toggle', guard(function (r) {
+    assert.deepEqual(r, { ok: true, on: true });
+    assert.strictEqual(tv.keys.night, true, 'the filter is told');
+    var night = nightHost();
+    var told = [];
+    function TellXhr() {}
+    TellXhr.prototype.open = function (m, url) { this.url = url; };
+    TellXhr.prototype.setRequestHeader = function () {};
+    TellXhr.prototype.send = function (body) { told.push({ url: this.url, body: JSON.parse(body) }); };
+    night.extra.XMLHttpRequest = TellXhr;
+    var f = loadFilter(null, night.extra);
+    var item = night.host.children[0];
+    assert.ok(item && item.visible === true, 'shown from the value alone');
+    assert.strictEqual(told.length, 0, 'the server is not told what it asked for');
+    f.power('Active Standby');
+    assert.strictEqual(item.visible, false);
+    assert.deepEqual(told.map(function (t) { return t.body; }), [{ on: false }], 'the server is told the TV hid it');
+    assert.ok(/\/api\/remotekeys\/night$/.test(told[0].url));
+    rk.nightFromFilter(false);
+    assert.strictEqual(rk.nightMode(), false);
+    rk.setNightMode(true, guard(function (r2) {
+      assert.strictEqual(r2.on, true);
+      f.tell(tv.keys);
+      assert.strictEqual(item.visible, true);
+      rk.setNightMode('maybe', guard(function (bad) {
+        assert.strictEqual(bad.ok, false);
+        rk.setNightMode(false, guard(function (r3) {
+          assert.deepEqual(r3, { ok: true, on: false });
+          assert.strictEqual(tv.keys.night, undefined);
+          f.tell(tv.keys);
+          assert.strictEqual(night.host.children.length, 0, 'off with no key set to it: taken off');
+          console.log('  ✓ Night mode from the API shows and hides the black item through configd, and the filter reports what it changed itself');
+          next();
+        }));
       }));
     }));
   }));

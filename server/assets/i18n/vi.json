@@ -2822,6 +2822,7 @@
  "srv.remoteKeys.homeBar": {"text": "Glasshouse Bar", "from": "Glasshouse Bar"},
  "srv.remoteKeys.piccap": {"from": "Ambient light", "text": "Ánh sáng xung quanh"},
  "srv.remoteKeys.nightMode": {"from": "Night mode", "text": "Chế độ ban đêm"},
+ "srv.remoteKeys.noNightMode": {"from": "Night mode needs the key filter of webOS 10 or earlier", "text": "Chế độ ban đêm cần bộ lọc phím của webOS 10 trở về trước"},
  "srv.remoteKeys.homeBarInstall": {"text": "Không thể đưa Glasshouse Bar lên TV. Hãy thử lại sau giây lát.", "from": "Glasshouse Bar could not be put on the TV. Try again in a moment."},
  "srv.remoteKeys.homeGuide": {"text": "Lịch phát sóng của Glasshouse Home", "from": "Glasshouse Home's guide"},
  "srv.remoteKeys.inputBar": {"text": "Thanh đầu vào", "from": "Input bar"},

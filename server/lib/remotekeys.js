@@ -169,15 +169,19 @@ function isBrightnessAction(id) {
  */
 var PICCAP_TOGGLE = 'action:piccap';
 /*
- * Night mode: each press shows or hides a black item over the whole screen,
- * made in the compositor's layer for LG's system views (where the brightness
- * bar goes), so the picture is hidden while the TV, its sound and the app in
- * front carry on. Only where the JavaScript filter runs in the compositor
- * (webOS 10 and below). It is hidden when the TV leaves Active, so the TV
- * never wakes to a black screen, and taken off once no key is set to it.
+ * Night mode: a black item over the whole screen, made in the compositor's
+ * layer for LG's system views (where the brightness bar goes), so the picture
+ * is hidden while the TV, its sound and the app in front carry on. A key's
+ * press shows or hides it, and the API sets it (setNightMode) through
+ * `night` in the configd value; the filter tells the server each change it
+ * makes itself, so both agree. Only where the JavaScript filter runs in the
+ * compositor (webOS 10 and below). It is hidden when the TV leaves Active, so
+ * the TV never wakes to a black screen, and taken off once it is off and no
+ * key is set to it.
  */
 var NIGHT_MODE = 'action:nightMode';
 var NIGHT_ITEM = 'glasshouseNightMode';
+var nightOn = false;
 var NIGHT_QML = 'import QtQuick 2.4\nRectangle { objectName: ' + JSON.stringify(NIGHT_ITEM) +
   '; anchors.fill: parent; color: "black"; visible: false; enabled: false; z: 10000 }';
 // The actions webOS 11 answers from the log: LG's own action for the key is off.
@@ -770,7 +774,9 @@ function filterSource() {
     levelBar.filterConfig(),
     '        var night = false;',
     '        for (var code in ids) { if (ids.hasOwnProperty(code) && ids[code] === ' + JSON.stringify(NIGHT_MODE) + ') night = true; }',
-    '        if (!night) glasshouseNightDrop();',
+    '        if (value.night === true) glasshouseNightShow(true, true);',
+    '        else if (night) glasshouseNightShow(false, true);',
+    '        else glasshouseNightDrop();',
     '        glasshouseBrightnessStep = typeof value.brightnessStep === "number" && value.brightnessStep >= 1 ? value.brightnessStep : ' + BRIGHTNESS_DEFAULT_STEP + ';',
     '    } catch (e) {',
     '        console.warn("glasshouse keyfilter: " + e + "; keys left as they were");',
@@ -944,14 +950,26 @@ function filterSource() {
     '    glasshouseNight = Qt.createQmlObject(' + JSON.stringify(NIGHT_QML) + ', host, ' + JSON.stringify(NIGHT_ITEM) + ') || null;',
     '    return glasshouseNight;',
     '}',
-    'function glasshouseNightShow(on) {',
+    // on: true or false, or neither to toggle. quiet: the server asked for it, so it is not told.
+    'function glasshouseNightShow(on, quiet) {',
     '    try {',
     '        var item = on === false ? glasshouseNightFind() : glasshouseNightItem();',
     '        if (!item) { if (on !== false) console.warn("glasshouse keyfilter: no layer for night mode"); return; }',
-    '        item.visible = on === false ? false : !item.visible;',
+    '        var want = typeof on === "boolean" ? on : !item.visible;',
+    '        if (item.visible === want) return;',
+    '        item.visible = want;',
+    '        if (!quiet) glasshouseTellNight(want);',
     '    } catch (e) {',
     '        console.warn("glasshouse keyfilter: " + e);',
     '    }',
+    '}',
+    'function glasshouseTellNight(on) {',
+    '    try {',
+    '        var x = new XMLHttpRequest();',
+    '        x.open("POST", "http://127.0.0.1:' + serverPort + '/api/remotekeys/night");',
+    '        x.setRequestHeader("Content-Type", "application/json");',
+    '        x.send(JSON.stringify({ "on": on }));',
+    '    } catch (e) {}',
     '}',
     'function glasshouseNightDrop() {',
     '    try { if (glasshouseNightFind()) glasshouseNight.destroy(); } catch (e) {}',
@@ -1171,6 +1189,7 @@ function writeKeys(map, cb, home, starting) {
   var step = readStoredBrightnessStep();
   if (step) value.brightnessStep = step;
   if (homeAdjust) value.homeAdjust = true;
+  if (nightOn) value.night = true;
   if (levelBarShown() && barAvailable() && Object.keys(map).some(function (k) { return isBrightnessAction(map[k]); })) value.osd = true;
   var barStyle = readStoredBarStyle();
   if (barStyle === 'horizontal' || barStyle === 'vertical') value.osdStyle = barStyle;
@@ -1260,7 +1279,7 @@ function apply(cb) {
     var inChain = list.some(ours);
     // Nothing set and nothing installed: configd is not written, as it can
     // never forget the value again, and a TV that never sets a key keeps none.
-    if (!Object.keys(map).length && !home && !starting && !inChain) return applyFilterTable(function () { cb(true); });
+    if (!Object.keys(map).length && !home && !starting && !nightOn && !inChain) return applyFilterTable(function () { cb(true); });
     var src = filterSource();
     var current = null;
     try { current = fs.readFileSync(filterFile(), 'utf8'); } catch (e) {}
@@ -2779,6 +2798,35 @@ var CHANNEL_BUTTON_NAMES = { KEY_CHANNELUP: true, KEY_CHANNELDOWN: true };
 // The tile last stepped that way, for Home to show: { seq, tile }.
 function homeAdjustLast() { return homeAdjustLastStep; }
 
+/*
+ * Night mode on (true), off (false) or 'toggle', from the API. Kept in memory
+ * only: a restart of the server turns it off. Putting the filter in the chain
+ * the first time reloads LG's filters too. cb({ ok, on, error }).
+ */
+function setNightMode(on, cb) {
+  if (on === 'toggle') on = !nightOn;
+  if (typeof on !== 'boolean') return cb({ ok: false, error: 'nightMode must be true, false or "toggle"' });
+  if (!lunaFn) return cb({ ok: false, error: 'no luna wrapper' });
+  if (!keysOnTv()) return cb({ ok: false, error: msg('srv.remoteKeys.noNightMode', 'Night mode needs the key filter of webOS 10 or earlier') });
+  var was = nightOn;
+  nightOn = on;
+  apply(function (ok) {
+    if (!ok) nightOn = was;
+    cb(ok ? { ok: true, on: nightOn } : { ok: false, error: msg('srv.remoteKeys.chainFailed', 'The TV did not take the change') });
+  });
+}
+
+// The filter showed or hid it itself: a key's press, or the TV leaving Active.
+// Written to the value too, so a copy of the filter loaded later agrees. cb(ok).
+function nightFromFilter(on, cb) {
+  cb = cb || function () {};
+  on = on === true;
+  if (on === nightOn) return cb(true);
+  nightOn = on;
+  if (!lunaFn) return cb(false);
+  writeKeys(readMap(), cb, readHome(), readStarting());
+}
+
 function setBrightnessStep(value, cb) {
   var step = Number(value);
   if (!(step >= 1 && step <= BRIGHTNESS_MAX_STEP && Math.floor(step) === step)) {
@@ -3088,6 +3136,9 @@ module.exports = {
   setBrightnessStep: setBrightnessStep,
   setHomeAdjust: setHomeAdjust,
   piccapFromFilter: piccapFromFilter,
+  setNightMode: setNightMode,
+  nightFromFilter: nightFromFilter,
+  nightMode: function () { return nightOn; },
   homeAdjustLast: homeAdjustLast,
   setBrightnessBarStyle: setBrightnessBarStyle,
   getBrightness: levelBar.getBrightness,

@@ -3181,6 +3181,7 @@
  "srv.remoteKeys.pause": {"from": "Pause", "text": "Tauko"},
  "srv.remoteKeys.piccap": {"from": "Ambient light", "text": "Taustavalo"},
  "srv.remoteKeys.nightMode": {"from": "Night mode", "text": "Yötila"},
+ "srv.remoteKeys.noNightMode": {"from": "Night mode needs the key filter of webOS 10 or earlier", "text": "Yötila tarvitsee webOS 10:n tai vanhemman näppäinsuodattimen"},
  "srv.remoteKeys.play": {"from": "Play", "text": "Toista"},
  "srv.remoteKeys.powerOff": {"from": "Power off", "text": "Sammuta"},
  "srv.remoteKeys.rewind": {"from": "Rewind", "text": "Kelaa taakse"},

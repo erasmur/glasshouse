@@ -485,6 +485,7 @@
  "srv.remoteKeys.ok": {"text": "OK", "from": "OK"},
  "srv.remoteKeys.piccap": {"from": "Ambient light", "text": "Ambient Light"},
  "srv.remoteKeys.nightMode": {"from": "Night mode", "text": "Nachtmodus"},
+ "srv.remoteKeys.noNightMode": {"from": "Night mode needs the key filter of webOS 10 or earlier", "text": "Der Nachtmodus braucht den Tastenfilter von webOS 10 oder älter"},
  "apps.remoteKeys.buttons": {"text": "Tasten", "from": "Buttons"},
  "home.bg.video": {"text": "Video", "from": "Video"},
  "home.video.help": {"text": "Links zu Videodateien, einer pro Zeile, etwa https://example.com/beach.mp4, oder zu einer Playlist davon. Der Fernseher streamt sie selbst, aus dem Internet oder deinem eigenen Netzwerk.", "from": "Links to video files, one per line, such as https://example.com/beach.mp4, or to a playlist of them. The TV streams them itself, from the internet or your own network."},
