@@ -37,6 +37,7 @@ Home, Back, volume, mute and power cannot be changed.
 | **Home** | Opens Glasshouse Home where it has taken LG's Home's place, and LG's Home otherwise. |
 | **Screen off** | Turns the picture off while the sound plays on. Any button turns it back on. |
 | **Brightness up** / **Brightness down** | Steps the panel brightness, and shows a level bar. See [Brightness keys](#brightness-keys). |
+| **Night mode** | Covers the whole screen in black, and the same button uncovers it. The app and its sound carry on, and on an OLED the black pixels are off. The screen is uncovered when the TV is switched off. Not on webOS 11. |
 | **Power off** | Puts the TV in standby when the button is let go. On a Magic Remote's radio buttons, this turns one TV off without the infrared reaching another beside it. |
 | **Ambient light** | Turns [PicCap](../piccap.md)'s capture on or off. Offered where PicCap is installed. |
 | **Buttons** | Acts as **OK**, or sends **Play**, **Pause**, **Stop**, **Rewind**, **Fast forward**, **Volume up**, **Volume down** or **Mute**. Volume repeats while held, and works a soundbar on HDMI ARC. |
@@ -90,7 +91,7 @@ Glasshouse puts its own filter first in the TV's key handling, so a button it ha
 On webOS 11 (LG's webOS 26), LG keeps the button settings itself, and allows less:
 
 * **Can be changed:** the streaming buttons, Apps, Guide, Home Hub (MR25 remotes), AI, Alexa and **?** (press and hold separately). On some TVs also **Input**, **Channel up** and **Channel down**. Search, Info, Home and 123 cannot.
-* **Choices:** mostly opening an app or an input. **Screen off**, **Brightness** and **Ambient light** are offered on Netflix, Prime Video, Home Hub and, where they can be changed, the channel keys. **Nothing** shows LG's "This function is not supported" notice. **OK**, the media buttons, **Power off** and **Home Assistant** are not offered.
+* **Choices:** mostly opening an app or an input. **Screen off**, **Brightness** and **Ambient light** are offered on Netflix, Prime Video, Home Hub and, where they can be changed, the channel keys. **Nothing** shows LG's "This function is not supported" notice. **OK**, the media buttons, **Power off**, **Night mode** and **Home Assistant** are not offered.
 * **Color keys** can open an app, an input or the input switcher while Glasshouse runs. The key still reaches the app on screen too, so **Nothing** is not offered.
 * **Guide**, **Input** and the **channel keys** need a small change to LG's key handling on the TVs Glasshouse knows. Setting one restarts the TV's screen once, about 35 seconds, and again each time the TV starts.
 * **AI:** changing it turns off LG's voice assistant until it is **As LG has it** again.

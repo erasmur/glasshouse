@@ -168,6 +168,18 @@ function isBrightnessAction(id) {
  * start and stop. Offered where PicCap is installed on webOS 3 and later.
  */
 var PICCAP_TOGGLE = 'action:piccap';
+/*
+ * Night mode: each press shows or hides a black item over the whole screen,
+ * made in the compositor's layer for LG's system views (where the brightness
+ * bar goes), so the picture is hidden while the TV, its sound and the app in
+ * front carry on. Only where the JavaScript filter runs in the compositor
+ * (webOS 10 and below). It is hidden when the TV leaves Active, so the TV
+ * never wakes to a black screen, and taken off once no key is set to it.
+ */
+var NIGHT_MODE = 'action:nightMode';
+var NIGHT_ITEM = 'glasshouseNightMode';
+var NIGHT_QML = 'import QtQuick 2.4\nRectangle { objectName: ' + JSON.stringify(NIGHT_ITEM) +
+  '; anchors.fill: parent; color: "black"; visible: false; enabled: false; z: 10000 }';
 // The actions webOS 11 answers from the log: LG's own action for the key is off.
 function isLoggedAction(id) {
   return id === SCREEN_OFF || id === PICCAP_TOGGLE || Object.prototype.hasOwnProperty.call(BRIGHTNESS_DELTAS, id);
@@ -723,6 +735,7 @@ function filterSource() {
     'var glasshouseHomeAdjust = false;',
     'var glasshouseChannelCodes = {};',
     'var glasshousePiccapRun = 0;',
+    'var glasshouseNight = null;',
     '',
     '// Key code by name; a name this firmware lacks is left out.',
     'function glasshouseKeyCodes() {',
@@ -755,6 +768,9 @@ function filterSource() {
     '        glasshousePowerOffArmed = {};',
     '        glasshouseStarting = typeof value.starting === "string" ? value.starting : "";',
     levelBar.filterConfig(),
+    '        var night = false;',
+    '        for (var code in ids) { if (ids.hasOwnProperty(code) && ids[code] === ' + JSON.stringify(NIGHT_MODE) + ') night = true; }',
+    '        if (!night) glasshouseNightDrop();',
     '        glasshouseBrightnessStep = typeof value.brightnessStep === "number" && value.brightnessStep >= 1 ? value.brightnessStep : ' + BRIGHTNESS_DEFAULT_STEP + ';',
     '    } catch (e) {',
     '        console.warn("glasshouse keyfilter: " + e + "; keys left as they were");',
@@ -898,9 +914,48 @@ function filterSource() {
     '    try {',
     '        var r = typeof payload === "string" ? JSON.parse(payload) : payload;',
     '        if (r && typeof r.state === "string") glasshousePowerState = r.state;',
+    '        if (glasshousePowerState.toLowerCase() !== "active") glasshouseNightShow(false);',
     '    } catch (e) {',
     '        console.warn("glasshouse keyfilter: " + e);',
     '    }',
+    '}',
+    '',
+    // The night item, made on the first press. One an earlier copy of the
+    // filter made is taken over, so a press after the chain is written again
+    // still hides it.
+    'function glasshouseNightHost() {',
+    '    return typeof views !== "undefined" && views && views.starfishVolume ? views.starfishVolume.parent : null;',
+    '}',
+    'function glasshouseNightFind() {',
+    '    if (glasshouseNight) return glasshouseNight;',
+    '    var host = glasshouseNightHost();',
+    '    var kids = (host && host.children) || [];',
+    '    for (var i = kids.length - 1; i >= 0; i--) {',
+    '        if (!kids[i] || kids[i].objectName !== ' + JSON.stringify(NIGHT_ITEM) + ') continue;',
+    '        if (glasshouseNight) kids[i].destroy();',
+    '        else glasshouseNight = kids[i];',
+    '    }',
+    '    return glasshouseNight;',
+    '}',
+    'function glasshouseNightItem() {',
+    '    if (glasshouseNightFind()) return glasshouseNight;',
+    '    var host = glasshouseNightHost();',
+    '    if (!host || typeof Qt === "undefined" || typeof Qt.createQmlObject !== "function") return null;',
+    '    glasshouseNight = Qt.createQmlObject(' + JSON.stringify(NIGHT_QML) + ', host, ' + JSON.stringify(NIGHT_ITEM) + ') || null;',
+    '    return glasshouseNight;',
+    '}',
+    'function glasshouseNightShow(on) {',
+    '    try {',
+    '        var item = on === false ? glasshouseNightFind() : glasshouseNightItem();',
+    '        if (!item) { if (on !== false) console.warn("glasshouse keyfilter: no layer for night mode"); return; }',
+    '        item.visible = on === false ? false : !item.visible;',
+    '    } catch (e) {',
+    '        console.warn("glasshouse keyfilter: " + e);',
+    '    }',
+    '}',
+    'function glasshouseNightDrop() {',
+    '    try { if (glasshouseNightFind()) glasshouseNight.destroy(); } catch (e) {}',
+    '    glasshouseNight = null;',
     '}',
     '',
     '// Down with the picture on, the release blanks it; down with it off, the key only wakes it.',
@@ -1048,6 +1103,11 @@ function filterSource() {
     '        } else if (id === ' + JSON.stringify(SCREEN_OFF) + ') {',
     '            if (!pressed && glasshouseScreenOffArmed) console.info("glasshouse keyfilter: key", key, "turns the screen off");',
     '            glasshouseScreenOffKey(pressed, autoRepeat);',
+    '        } else if (id === ' + JSON.stringify(NIGHT_MODE) + ') {',
+    '            if (pressed && !autoRepeat) {',
+    '                console.info("glasshouse keyfilter: key", key, "toggles night mode");',
+    '                glasshouseNightShow();',
+    '            }',
     '        } else if (id === ' + JSON.stringify(BRIGHTNESS_UP) + ' || id === ' + JSON.stringify(BRIGHTNESS_DOWN) + ') {',
     '            if (glasshouseHomeAdjust && glasshouseChannelCodes[key] && glasshouseHomeInFront()) {',
     '                glasshouseBrightnessHeld = 0;',
@@ -2254,13 +2314,14 @@ function mediaChoices() {
   return MEDIA_ACTIONS.map(function (a) { return { id: MEDIA_PREFIX + a, title: titles[a], kind: 'media' }; });
 }
 
-// Power, screen off and brightness where the JavaScript filter runs, and Home Assistant with MQTT on too.
+// Power, screen off, brightness and night mode where the JavaScript filter runs, and Home Assistant with MQTT on too.
 function actionChoices() {
   var out = [
     { id: SCREEN_OFF, title: msg('srv.remoteKeys.screenOff', 'Screen off'), kind: 'action' },
     { id: POWER_OFF, title: msg('srv.remoteKeys.powerOff', 'Power off'), kind: 'action' },
     { id: BRIGHTNESS_UP, title: msg('srv.remoteKeys.brightnessUp', 'Brightness up'), kind: 'action' },
-    { id: BRIGHTNESS_DOWN, title: msg('srv.remoteKeys.brightnessDown', 'Brightness down'), kind: 'action' }
+    { id: BRIGHTNESS_DOWN, title: msg('srv.remoteKeys.brightnessDown', 'Brightness down'), kind: 'action' },
+    { id: NIGHT_MODE, title: msg('srv.remoteKeys.nightMode', 'Night mode'), kind: 'action' }
   ];
   if (piccapOn()) out.push({ id: PICCAP_TOGGLE, title: msg('srv.remoteKeys.piccap', 'Ambient light'), kind: 'action' });
   if (homeAssistantOn()) out.push({ id: HOME_ASSISTANT, title: msg('srv.remoteKeys.homeAssistant', 'Home Assistant'), kind: 'ha' });

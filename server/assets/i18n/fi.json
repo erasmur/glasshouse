@@ -3180,6 +3180,7 @@
  "srv.remoteKeys.ok": {"from": "OK", "text": "OK"},
  "srv.remoteKeys.pause": {"from": "Pause", "text": "Tauko"},
  "srv.remoteKeys.piccap": {"from": "Ambient light", "text": "Taustavalo"},
+ "srv.remoteKeys.nightMode": {"from": "Night mode", "text": "Yötila"},
  "srv.remoteKeys.play": {"from": "Play", "text": "Toista"},
  "srv.remoteKeys.powerOff": {"from": "Power off", "text": "Sammuta"},
  "srv.remoteKeys.rewind": {"from": "Rewind", "text": "Kelaa taakse"},

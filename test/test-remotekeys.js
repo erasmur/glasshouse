@@ -171,7 +171,7 @@ step(function (next) {
     assert.ok(r.keys.every(function (k) { return k.action === 'lg' && k.id === ''; }));
     assert.strictEqual(r.inChain, false);
     assert.deepEqual(r.choices.map(function (c) { return c.id; }),
-      ['action:screenOff', 'action:powerOff', 'action:brightnessUp', 'action:brightnessDown', 'media:ok', 'media:play', 'media:pause', 'media:stop', 'media:rewind', 'media:fastForward',
+      ['action:screenOff', 'action:powerOff', 'action:brightnessUp', 'action:brightnessDown', 'action:nightMode', 'media:ok', 'media:play', 'media:pause', 'media:stop', 'media:rewind', 'media:fastForward',
        'media:volumeUp', 'media:volumeDown', 'media:mute',
        'com.webos.app.hdmi1', 'com.webos.app.hdmi2', 'com.webos.app.livetv',
        'com.webos.app.home', 'netflix', 'youtube.leanback.v4']);
@@ -344,6 +344,57 @@ step(function (next) {
       assert.strictEqual(red.opens, 'Screen off');
       rk.setRemoteKey('red', 'lg', '', guard(function () {
         console.log('  ✓ a key set to Screen off blanks the panel on its release, and a press while it is off only wakes it');
+        next();
+      }));
+    }));
+  }));
+});
+
+// Night mode: a black item in the layer of LG's volume view, shown and hidden
+// by each press, hidden when the TV leaves Active, taken off with the key.
+function nightHost() {
+  var host = { children: [] };
+  var qt = { Key_Super_L: 2001, Key_Video: 2002, createQmlObject: function (qml, parent, name) {
+    var item = { objectName: name, visible: /visible: false/.test(qml) ? false : true, qml: qml,
+                 destroy: function () { parent.children.splice(parent.children.indexOf(item), 1); } };
+    parent.children.push(item);
+    return item;
+  } };
+  return { host: host, extra: { Qt: qt, views: { starfishVolume: { parent: host } } } };
+}
+step(function (next) {
+  rk.setRemoteKey('red', 'open', 'action:nightMode', guard(function (s) {
+    assert.strictEqual(s.ok, true);
+    var night = nightHost();
+    var f = loadFilter(null, night.extra);
+    assert.strictEqual(night.host.children.length, 0, 'made on the first press, not before');
+    assert.strictEqual(f.handle(1004, true, false), 'accepted');
+    assert.strictEqual(night.host.children.length, 1);
+    var item = night.host.children[0];
+    assert.ok(/color: "black"/.test(item.qml) && /anchors.fill: parent/.test(item.qml));
+    assert.strictEqual(item.visible, true, 'the press shows it');
+    f.handle(1004, true, true);
+    f.handle(1004, false, false);
+    assert.strictEqual(item.visible, true, 'nor a repeat nor the release hides it');
+    f.handle(1004, true, false);
+    assert.strictEqual(item.visible, false, 'the next press hides it');
+    assert.strictEqual(f.launched.length, 0);
+    f.handle(1004, true, false);
+    f.power('Active Standby');
+    assert.strictEqual(item.visible, false, 'hidden when the TV leaves Active');
+    // A newer copy of the filter takes over the item an earlier one made.
+    f.handle(1004, true, false);
+    var f2 = loadFilter(null, night.extra);
+    f2.handle(1004, true, false);
+    assert.strictEqual(night.host.children.length, 1);
+    assert.strictEqual(item.visible, false, 'a press after the chain is written again hides it');
+    rk.getRemoteKeys(guard(function (r) {
+      var red = r.keys.filter(function (k) { return k.key === 'red'; })[0];
+      assert.strictEqual(red.opens, 'Night mode');
+      rk.setRemoteKey('red', 'lg', '', guard(function () {
+        f2.tell(tv.keys);
+        assert.strictEqual(night.host.children.length, 0, 'taken off once no key is set to it');
+        console.log('  ✓ a key set to Night mode shows and hides a black item over the screen, hidden at standby and taken off with the key');
         next();
       }));
     }));
