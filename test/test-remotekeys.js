@@ -61,8 +61,10 @@ function luna(uri, params, cb) {
     r.apps = APPS;
   } else if (uri === 'com.webos.service.settings/getSystemSettings') {
     r.settings = { backlight: String(tv.backlight) };
-  } else if (uri === 'com.webos.service.settings/setSystemSettings' && params.settings && params.settings.backlight !== undefined) {
-    tv.backlight = Number(params.settings.backlight);
+    if (tv.contrast !== undefined) r.settings.contrast = String(tv.contrast);
+  } else if (uri === 'com.webos.service.settings/setSystemSettings' && params.settings && (params.settings.backlight !== undefined || params.settings.contrast !== undefined)) {
+    if (params.settings.backlight !== undefined) tv.backlight = Number(params.settings.backlight);
+    if (params.settings.contrast !== undefined) tv.contrast = Number(params.settings.contrast);
   } else if (uri === 'com.webos.applicationManager/getAppInfo') {
     // A CX has no quick input picker, so no input switcher choice.
     r.returnValue = false;
@@ -533,6 +535,37 @@ step(function (next) {
   }));
 });
 
+// Below backlight 0 the keys go on with the contrast, and come back up through it first.
+step(function (next) {
+  var steps = [
+    [{ backlight: 10, contrast: 100 }, -10, { backlight: 0, contrast: 100 }, false],
+    [{ backlight: 0, contrast: 100 }, -10, { backlight: 0, contrast: 90 }, false],
+    [{ backlight: 0, contrast: 5 }, -10, { backlight: 0, contrast: 0 }, true],
+    [{ backlight: 0, contrast: 0 }, -10, { backlight: 0, contrast: 0 }, true],
+    [{ backlight: 0, contrast: 0 }, 10, { backlight: 0, contrast: 10 }, false],
+    [{ backlight: 0, contrast: 95 }, 10, { backlight: 0, contrast: 100 }, false],
+    [{ backlight: 0, contrast: 100 }, 10, { backlight: 10, contrast: 100 }, false],
+    [{ backlight: 95, contrast: 100 }, 10, { backlight: 100, contrast: 100 }, true]
+  ];
+  (function run(i) {
+    if (i === steps.length) {
+      delete tv.contrast;
+      console.log('  ✓ Brightness keys go on with the contrast below backlight 0, and raise it back first');
+      return next();
+    }
+    var c = steps[i];
+    tv.backlight = c[0].backlight;
+    tv.contrast = c[0].contrast;
+    rk.brightnessFromFilter(c[1], guard(function (r) {
+      assert.ok(r.ok);
+      assert.deepEqual({ backlight: tv.backlight, contrast: tv.contrast }, c[2], 'step ' + i);
+      assert.strictEqual(r.level, c[2].backlight);
+      assert.strictEqual(r.end === true, c[3], 'end at step ' + i);
+      run(i + 1);
+    }));
+  })(0);
+});
+
 // On webOS 4 the compositor's lunaCall.send cancels its request at once and
 // never calls back (#1815): the filter asks the server to step the brightness,
 // and uses its own calls only where the server does not answer.
@@ -547,7 +580,7 @@ step(function (next) {
       var x = this, b = JSON.parse(body);
       posts.push({ url: x.url, body: b });
       if (ServerXhr.down) { x.readyState = 4; x.status = 0; x.responseText = ''; return x.onreadystatechange(); }
-      rk.brightnessFromFilter(b.delta, b.from, function (r) {
+      rk.brightnessFromFilter(b.delta, function (r) {
         x.readyState = 4;
         x.status = r && r.ok ? 200 : 502;
         x.responseText = JSON.stringify(r);
@@ -563,12 +596,11 @@ step(function (next) {
     setTimeout(guard(function () {
       assert.strictEqual(tv.backlight, 60, 'stepped by the server');
       assert.ok(/:\d+\/api\/remotekeys\/brightness$/.test(posts[0].url));
-      assert.deepEqual(posts[0].body, { delta: 10, from: null }, 'the press asks it to read the level');
+      assert.deepEqual(posts[0].body, { delta: 10 });
       assert.strictEqual(here(), 0, 'the compositor made no settings call of its own');
       tick();
       setTimeout(guard(function () {
         assert.strictEqual(tv.backlight, 70, 'a held key steps again');
-        assert.strictEqual(posts[1].body.from, 60, 'from the level the server gave');
         f.handle(1004, false, false);
         tv.backlight = 95;
         f.handle(1004, true, false);

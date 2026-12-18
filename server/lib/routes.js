@@ -2452,7 +2452,7 @@ function handleRequest(req, res) {
   if (pathname === '/api/remotekeys/brightness' && req.method === 'POST' && remoteKeysModule) {
     if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
     return readJsonBody(req, res, function (body) {
-      remoteKeysModule.brightnessFromFilter(body && body.delta, body && body.from, function (r) {
+      remoteKeysModule.brightnessFromFilter(body && body.delta, function (r) {
         send(res, r && r.ok ? 200 : 502, JSON.stringify(r || { ok: false }));
       });
     });

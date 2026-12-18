@@ -876,14 +876,14 @@ function filterSource() {
     '            if (x.status === 200 && r && r.ok && typeof r.level === "number") {',
     '                glasshouseBrightnessLevel = r.level;',
     '                glasshouseBrightnessShow(r.level, press);',
-    '                glasshouseBrightnessNext(direction, r.unchanged === true || r.level === 0 || r.level === 100, press);',
+    '                glasshouseBrightnessNext(direction, r.end === true, press);',
     '                return;',
     '            }',
     '            glasshouseBrightnessHere(direction, press, delta, known);',
     '        };',
     '        x.open("POST", "http://127.0.0.1:' + serverPort + '/api/remotekeys/brightness");',
     '        x.setRequestHeader("Content-Type", "application/json");',
-    '        x.send(JSON.stringify({ "delta": delta, "from": known >= 0 ? known : null }));',
+    '        x.send(JSON.stringify({ "delta": delta }));',
     '    } catch (e) {',
     '        glasshouseBrightnessHere(direction, press, delta, known);',
     '    }',
@@ -2084,32 +2084,47 @@ function buttonPressed(button) {
  * on webOS 4 the compositor's lunaCall.send cancels its request a moment after
  * sending it and never calls back, so the filter could not read the level, and
  * the key did nothing (an OLED65B8SLC and a 65SK8100PLA, firmware 05.50.70,
- * #1815). from is the level the filter knows, for a step of a key held down,
- * or null to read it. cb({ ok, level, unchanged }).
+ * #1815). cb({ ok, level, unchanged, end }).
  */
-function brightnessFromFilter(delta, from, cb) {
+function brightnessFromFilter(delta, cb) {
   cb = cb || function () {};
   if (!lunaFn) return cb({ ok: false, error: 'no luna' });
-  delta = Math.max(-100, Math.min(100, Math.round(Number(delta) || 0)));
-  function write(current) {
-    var level = Math.max(0, Math.min(100, current + delta));
-    if (level === current) return cb({ ok: true, level: current, unchanged: true });
-    lunaFn('com.webos.service.settings/setSystemSettings', { category: 'picture', settings: { backlight: String(level) } }, function (w) {
-      if (!(w && w.returnValue)) {
-        console.log('remotekeys: brightness could not be set to ' + level);
-        return cb({ ok: false, error: 'not set', level: current });
-      }
-      cb({ ok: true, level: level });
-    });
-  }
-  if (typeof from === 'number' && from >= 0 && from <= 100) return write(Math.round(from));
-  lunaFn('com.webos.service.settings/getSystemSettings', { category: 'picture', keys: ['backlight'] }, function (r) {
-    var current = r && r.settings ? parseFloat(r.settings.backlight) : NaN;
-    if (isNaN(current)) {
+  stepPanel(Math.max(-100, Math.min(100, Math.round(Number(delta) || 0))), cb);
+}
+
+/*
+ * One step on a scale that goes on below the lowest brightness: down lowers
+ * the backlight to 0 and then the contrast to 0, up raises the contrast back
+ * to 100 and then the backlight, so a TV too bright at backlight 0 gets darker.
+ * level is the backlight, end whether the scale ends there in that direction.
+ * cb({ ok, level, unchanged, end }).
+ */
+function stepPanel(delta, cb) {
+  lunaFn('com.webos.service.settings/getSystemSettings', { category: 'picture', keys: ['backlight', 'contrast'] }, function (r) {
+    var s = r && r.settings || {};
+    var backlight = Math.round(parseFloat(s.backlight));
+    var contrast = Math.round(parseFloat(s.contrast));
+    if (isNaN(backlight)) {
       console.log('remotekeys: brightness not changed: the TV did not give its level');
       return cb({ ok: false, error: 'the TV did not give its level' });
     }
-    write(Math.round(current));
+    if (isNaN(contrast)) contrast = 100;
+    var key = 'backlight';
+    var from = backlight;
+    if (delta < 0 ? backlight === 0 : contrast < 100) { key = 'contrast'; from = contrast; }
+    var to = Math.max(0, Math.min(100, from + delta));
+    var level = key === 'backlight' ? to : backlight;
+    var end = delta < 0 ? level === 0 && (key === 'contrast' ? to : contrast) === 0 : key === 'backlight' && to === 100;
+    if (to === from) return cb({ ok: true, level: level, unchanged: true, end: true });
+    var settings = {};
+    settings[key] = String(to);
+    lunaFn('com.webos.service.settings/setSystemSettings', { category: 'picture', settings: settings }, function (w) {
+      if (!(w && w.returnValue)) {
+        console.log('remotekeys: ' + key + ' could not be set to ' + to);
+        return cb({ ok: false, error: 'not set', level: backlight });
+      }
+      cb({ ok: true, level: level, end: end });
+    });
   });
 }
 
@@ -2163,16 +2178,7 @@ function stepBrightness(delta) {
     brightnessPending = 0;
     if (more) stepBrightness(more);
   }
-  lunaFn('com.webos.service.settings/getSystemSettings', { category: 'picture', keys: ['backlight'] }, function (r) {
-    var current = r && r.settings ? parseFloat(r.settings.backlight) : NaN;
-    if (isNaN(current)) { console.log('remotekeys: brightness not changed: the TV did not give its level'); return next(); }
-    var level = Math.max(0, Math.min(100, Math.round(current) + delta));
-    if (level === Math.round(current)) return next();
-    lunaFn('com.webos.service.settings/setSystemSettings', { category: 'picture', settings: { backlight: String(level) } }, function (w) {
-      if (!(w && w.returnValue)) console.log('remotekeys: brightness could not be set to ' + level);
-      next();
-    });
-  });
+  stepPanel(delta, next);
 }
 
 /*

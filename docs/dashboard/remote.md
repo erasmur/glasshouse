@@ -59,7 +59,7 @@ The tab lists the buttons the TV's software knows, which can be more than your r
 
 ### Brightness keys
 
-**Brightness up** and **Brightness down** change the OLED Light (or Backlight on an LCD) for the current picture mode and input, by the **Brightness step**: 10 out of 100 unless changed, from 5 to 25. Holding the button repeats. Set one button to each.
+**Brightness up** and **Brightness down** change the OLED Light (or Backlight on an LCD) for the current picture mode and input, by the **Brightness step**: 10 out of 100 unless changed, from 5 to 25. Below OLED Light 0, Brightness down goes on lowering the Contrast, down to 0, for a picture darker than the lowest OLED Light gives; Brightness up raises the Contrast back to 100 before the OLED Light. Holding the button repeats. Set one button to each.
 
 Each press shows the level in Glasshouse's own bar. **Level bar style** chooses its look: vertical at the right edge like the TV's volume bar, horizontal low on the screen, or **No bar**. Both settings are under **Brightness key settings**, at the bottom of the tab, once a button is set to Brightness.
 
