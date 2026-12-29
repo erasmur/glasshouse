@@ -853,5 +853,6 @@
  "pic.compare.after": {"text": "Nachher", "from": "After"},
  "ctl.blockSpeakers": {"text": "TV-Lautsprecher sperren", "from": "Block TV speakers"},
  "ctl.blockSpeakers.desc": {"text": "Ton kommt nur über Kopfhörer oder ein anderes Gerät. Ohne ein solches bleibt der Fernseher stumm.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
- "srv.speakerBlock.blocked": {"text": "die TV-Lautsprecher sind gesperrt", "from": "the TV speakers are blocked"}
+ "srv.speakerBlock.blocked": {"text": "die TV-Lautsprecher sind gesperrt", "from": "the TV speakers are blocked"},
+ "ctl.keepBluetooth": {"text": "Verbunden halten", "from": "Keep connected"}
 }

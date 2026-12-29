@@ -4037,5 +4037,6 @@
  "pic.compare.after": {"text": "Utána", "from": "After"},
  "ctl.blockSpeakers": {"text": "TV-hangszórók letiltása", "from": "Block TV speakers"},
  "ctl.blockSpeakers.desc": {"text": "A hang csak fejhallgatón vagy más eszközön szól. Ezek nélkül a TV néma.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
- "srv.speakerBlock.blocked": {"text": "a TV hangszórói le vannak tiltva", "from": "the TV speakers are blocked"}
+ "srv.speakerBlock.blocked": {"text": "a TV hangszórói le vannak tiltva", "from": "the TV speakers are blocked"},
+ "ctl.keepBluetooth": {"text": "Kapcsolat fenntartása", "from": "Keep connected"}
 }

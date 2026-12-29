@@ -234,6 +234,13 @@ function renderSoundBluetooth(idle) {
   select.value = audioBtSelected || '';
   select.disabled = !idle || !devices.length;
   const chosen = devices.find(d => d.address === audioBtSelected);
+  const keep = q('sound-bt-keep');
+  const kept = !!chosen && audioBt.keep === chosen.address;
+  keep.hidden = !chosen || audioBt.keep === undefined;
+  keep.disabled = audioBt.writable !== true;
+  keep.classList.toggle('on', kept);
+  keep.setAttribute('aria-pressed', String(kept));
+  q('sound-bt-keep-state').textContent = kept ? t('common.on', 'On') : t('common.off', 'Off');
   const action = q('sound-bt-action');
   const act = chosen && chosen.state === 'connected' ? 'disconnect' : chosen && chosen.state === 'disconnected' ? 'connect' : null;
   const doing = chosen && audioBtBusy && audioBtBusy.address === chosen.address ? audioBtBusy.action : null;
@@ -249,6 +256,13 @@ function renderSoundBluetooth(idle) {
   action.setAttribute('aria-label', t('audio.bt.actionFor', '{action}: {name}',
     { action: label, name: chosen.name || t('audio.bt.unnamed', 'Unnamed device') }));
   action.disabled = !idle;
+}
+
+async function toggleKeepBluetooth() {
+  const address = audioBt.keep === audioBtSelected ? '' : audioBtSelected;
+  const r = await sendCommand('keepBluetooth', address);
+  if (r && r.ok) audioBt.keep = address;
+  renderAudioBluetooth();
 }
 
 // The TV's reply is not taken as the result: the server reads the list again,

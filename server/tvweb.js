@@ -136,6 +136,7 @@ var piccapTransport = require('./lib/piccap');
 var audioCapabilities = require('./lib/audio');
 var btAudio = require('./lib/btaudio');
 var speakerBlock = require('./lib/speakerblock');
+var btKeep = require('./lib/btkeep');
 var huesyncTransport = require('./lib/huesync');
 var remotebuttons = require('./lib/remotebuttons');
 var remoteDetect = require('./lib/remotedetect');
@@ -282,6 +283,10 @@ var CONFIG = {
 
   // Keep the sound off the TV's own speakers. Switched from the Control tab.
   blockSpeakers: false,
+
+  // The address of a paired Bluetooth audio device connected again whenever the
+  // TV is on. Switched from the Control tab.
+  keepBluetooth: '',
 
   // For testing the first-run setup wizard UI without touching TV settings or restarting.
   emulateSetup: false,
@@ -893,6 +898,7 @@ var liveState = stateModule.init({
   }
 });
 speakerBlock.init({ luna: luna, config: CONFIG, liveState: liveState, btAudio: btAudio });
+btKeep.init({ luna: luna, config: CONFIG, liveState: liveState, btAudio: btAudio });
 // Set once MQTT is up: publishes a change the TV reports without waiting.
 /** @type {function(Object): void} */
 var tvChanged = function () {};
@@ -998,6 +1004,7 @@ controls.init({
   backup: backup,
   resettime: resettime,
   speakerBlock: speakerBlock,
+  btKeep: btKeep,
   home: glasshouseHome,
   republishDiscovery: function () { republishDiscovery(); },
   deviceNameChanged: function (name) { syslogForwarder.setHostname(name); },
@@ -1312,6 +1319,7 @@ routes.init({
   ask: askQuestion,
   audio: audioCapabilities,
   btAudio: btAudio,
+  btKeep: btKeep,
   clock: clockFormat,
   // The News screen saver's reads; given their fetch with Home's, below.
   news: require('./lib/news'),
@@ -2648,6 +2656,7 @@ if (!CLI_MODE) {
   screensavers.onLaunchedChange(saverPowerOff.launchedChanged);
   saverPowerOff.start();
   speakerBlock.start();
+  btKeep.start();
 
   if (glasshouseHome && homePicture) startGlasshouseHome();
   else releaseUnloadedHome();

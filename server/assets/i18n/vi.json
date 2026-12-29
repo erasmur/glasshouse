@@ -4039,5 +4039,6 @@
  "pic.compare.after": {"from": "After", "text": "Sau"},
  "ctl.blockSpeakers": {"text": "Chặn loa TV", "from": "Block TV speakers"},
  "ctl.blockSpeakers.desc": {"text": "Âm thanh chỉ phát qua tai nghe hoặc thiết bị khác. Nếu không có, TV sẽ im lặng.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
- "srv.speakerBlock.blocked": {"text": "loa TV đang bị chặn", "from": "the TV speakers are blocked"}
+ "srv.speakerBlock.blocked": {"text": "loa TV đang bị chặn", "from": "the TV speakers are blocked"},
+ "ctl.keepBluetooth": {"text": "Giữ kết nối", "from": "Keep connected"}
 }

@@ -54,7 +54,7 @@ Unavailable integrations are hidden. All settings are on the
 * **Energy saving:** Quick toggles for Auto, Off, Minimum, Medium, Maximum, and Screen off energy-saving states.
 * **Sound output routing:** Switch audio output between TV Speaker, HDMI ARC, Optical, Headphone, and Bluetooth.
 * **Block TV speakers:** keeps the sound off the TV's own speakers. The outputs that use them are no longer offered, and when one is chosen on the TV, or Bluetooth headphones disconnect, the sound goes to a connected Bluetooth device or else to the headphone jack within a moment. With nothing plugged in there, the TV is silent, also for its alerts. Volume and mute keep working for the headphones. Switched off, sound on the headphone jack goes back to the speakers. Shown where the TV has a headphone output.
-* **Bluetooth device:** choose one of the headphones or speakers paired with the TV, then **Connect** or **Disconnect** it. To add a new one, use **Find devices** on the [Audio tab](audio.md#bluetooth-audio).
+* **Bluetooth device:** choose one of the headphones or speakers paired with the TV, then **Connect** or **Disconnect** it. To add a new one, use **Find devices** on the [Audio tab](audio.md#bluetooth-audio). **Keep connected** connects the chosen device again whenever the TV is on and it is not, within about half a minute. Pressing **Disconnect** pauses that until **Connect** is pressed or the TV is next switched on.
 
 ## Panel, timers and power
 

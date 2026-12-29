@@ -128,6 +128,8 @@ var backupModule = null;
 var resettimeModule = null;
 /** @type {typeof import('./speakerblock')} */
 var speakerBlockModule = null;
+/** @type {typeof import('./btkeep')} */
+var btKeepModule = null;
 /** @type {typeof import('./home')} */
 var homeModule = null;
 /** @type {typeof import('./homebar')} */
@@ -715,6 +717,18 @@ function doControl(action, value, cb) {
           telemetry.clearCache();
           cb(r.ok ? { ok: true, blockSpeakers: blockOn } : r);
         });
+      });
+
+    // The address of the paired device to keep connected; empty for none.
+    case 'keepBluetooth':
+      if (!btKeepModule || !writeSettingsFn) return cb({ ok: false, error: 'not available' });
+      var keepAddress = String(value || '').toLowerCase();
+      if (keepAddress && !btKeepModule.ADDRESS.test(keepAddress)) return cb({ ok: false, error: 'bad device address' });
+      return writeSettingsFn({ keepBluetooth: keepAddress }, function (err) {
+        if (err) return cb({ ok: false, error: err.message || String(err) });
+        config.keepBluetooth = keepAddress;
+        btKeepModule.changed();
+        cb({ ok: true, keepBluetooth: keepAddress });
       });
 
     case 'channel':
@@ -1658,6 +1672,7 @@ function init(opts) {
   if (opts.backup) backupModule = opts.backup;
   if (opts.resettime) resettimeModule = opts.resettime;
   if (opts.speakerBlock) speakerBlockModule = opts.speakerBlock;
+  if (opts.btKeep) btKeepModule = opts.btKeep;
   if (opts.home) homeModule = opts.home;
   if (opts.homeBar) homeBarModule = opts.homeBar;
   if (opts.republishDiscovery) republishDiscoveryFn = opts.republishDiscovery;

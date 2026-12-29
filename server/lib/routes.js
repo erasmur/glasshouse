@@ -77,6 +77,8 @@ var pictureOptimizeModule = null;
 var audioModule = null;
 /** @type {typeof import('./btaudio')} */
 var btAudioModule = null;
+/** @type {typeof import('./btkeep')} */
+var btKeepModule = null;
 /** @type {typeof import('./game')} */
 var gameModule = null;
 /** @type {typeof import('./apps')} */
@@ -2055,6 +2057,7 @@ function handleRequest(req, res) {
     if (req.method === 'GET') {
       return btAudioModule.list(function (r) {
         r.writable = !!config.allowControl;
+        if (btKeepModule) r.keep = btKeepModule.address();
         send(res, r.ok ? 200 : 502, JSON.stringify(r));
       });
     }
@@ -2063,6 +2066,7 @@ function handleRequest(req, res) {
         return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
       }
       return readJsonBody(req, res, function (body) {
+        if (btKeepModule) btKeepModule.asked(body.action, body.address);
         btAudioModule.act(body.action, body.address, function (status, r) {
           send(res, status, JSON.stringify(r));
         });
@@ -3361,6 +3365,7 @@ function init(opts) {
   if (opts.pictureOptimize) pictureOptimizeModule = opts.pictureOptimize;
   if (opts.audio) audioModule = opts.audio;
   if (opts.btAudio) btAudioModule = opts.btAudio;
+  if (opts.btKeep) btKeepModule = opts.btKeep;
   if (opts.game) gameModule = opts.game;
   if (opts.apps) appsModule = opts.apps;
   if (opts.services) servicesModule = opts.services;

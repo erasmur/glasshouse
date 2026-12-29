@@ -4023,5 +4023,6 @@
  "pic.compare.after": {"text": "Después", "from": "After"},
  "ctl.blockSpeakers": {"text": "Bloquear los altavoces de la TV", "from": "Block TV speakers"},
  "ctl.blockSpeakers.desc": {"text": "El sonido solo se reproduce en auriculares u otro dispositivo. Sin ninguno, la TV queda en silencio.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
- "srv.speakerBlock.blocked": {"text": "los altavoces de la TV están bloqueados", "from": "the TV speakers are blocked"}
+ "srv.speakerBlock.blocked": {"text": "los altavoces de la TV están bloqueados", "from": "the TV speakers are blocked"},
+ "ctl.keepBluetooth": {"text": "Mantener conectado", "from": "Keep connected"}
 }

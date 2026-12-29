@@ -66,7 +66,9 @@ The Audio tab lists the audio devices paired with the TV (LG's
 **Find devices** asks it to search for 20 seconds; **Pair** connects a device
 the search found, which pairs it with the TV, as LG's own device selection
 does, and **Remove** unpairs one. All of these happen only when the owner
-presses the button. The TV's Bluetooth is not switched, and the dashboard does
+presses the button, except that a device set to **Keep connected**
+(`keepBluetooth` in `config.json`, off by default) is connected again while
+the TV is on, and LG's question whether to move the sound to it is accepted. The TV's Bluetooth is not switched, and the dashboard does
 not edit firmware or configuration files. LG's service handles the connection and
 switches the sound output to Bluetooth; it may change the mute state, and on a
 C2 (webOS 9.2.2) LG then changes the picture mode and hides Game Optimizer
