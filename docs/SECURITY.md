@@ -152,6 +152,10 @@ Anything that installs code on the TV, from a Glasshouse update to an app, a lau
   sent anywhere, and recording stops 3 seconds after the screen saver
   closes. Whoever can reach the dashboard can read those levels at
   `/api/audio/levels`, which a token gates with the rest of the API.
+- **Keep connected listens to what the TV plays.** While a Bluetooth device set
+  to **Keep connected** is connected, the server reads the TV's sound output (the
+  mix it plays, not a microphone) with `arecord`, only to tell silence from
+  sound; nothing is kept or sent anywhere.
 
 ## Internet TV
 

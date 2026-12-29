@@ -137,6 +137,7 @@ var audioCapabilities = require('./lib/audio');
 var btAudio = require('./lib/btaudio');
 var speakerBlock = require('./lib/speakerblock');
 var btKeep = require('./lib/btkeep');
+var btIdle = require('./lib/btidle');
 var huesyncTransport = require('./lib/huesync');
 var remotebuttons = require('./lib/remotebuttons');
 var remoteDetect = require('./lib/remotedetect');
@@ -898,7 +899,8 @@ var liveState = stateModule.init({
   }
 });
 speakerBlock.init({ luna: luna, config: CONFIG, liveState: liveState, btAudio: btAudio });
-btKeep.init({ luna: luna, config: CONFIG, liveState: liveState, btAudio: btAudio });
+btIdle.init({ luna: luna });
+btKeep.init({ luna: luna, config: CONFIG, liveState: liveState, btAudio: btAudio, btIdle: btIdle });
 // Set once MQTT is up: publishes a change the TV reports without waiting.
 /** @type {function(Object): void} */
 var tvChanged = function () {};

@@ -9,6 +9,8 @@
  * the sound, which holds the sound back until answered. It is answered with
  * yes, once for each connection, and only where the sound would otherwise go
  * to the speakers or the headphone jack.
+ *
+ * While it is connected, btidle.js pauses the stream when the TV is silent.
  * Strict ES5 for Node 0.12.2 on webOS 4.
  */
 var CHECK_MS = 30000;
@@ -19,6 +21,7 @@ var luna = null;
 var config = null;
 var liveState = null;
 var btAudio = null;
+var btIdle = null;
 var paused = false;
 var wasConnected = null;
 var checking = false;
@@ -29,6 +32,7 @@ function init(opts) {
   config = opts.config;
   liveState = opts.liveState;
   btAudio = opts.btAudio;
+  btIdle = opts.btIdle || null;
 }
 
 function address() {
@@ -83,6 +87,7 @@ function asked(action, target) {
 
 function start() {
   if (timer) return;
+  if (btIdle) btIdle.follow(address());
   timer = setInterval(check, CHECK_MS);
   liveState.state.onChange(function (ev) {
     if (ev.group !== 'power' || ev.key !== 'systemOn' || ev.value !== true) return;
@@ -96,6 +101,7 @@ function start() {
 function changed() {
   paused = false;
   wasConnected = null;
+  if (btIdle) btIdle.follow(address());
   check();
 }
 
