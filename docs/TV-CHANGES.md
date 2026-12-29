@@ -71,7 +71,7 @@ presses the button, except that a device set to **Keep connected**
 the TV is on, and LG's question whether to move the sound to it is accepted.
 While the TV is silent or muted, the stream to that device is paused
 (`bluetooth2/a2dp/internal/stopStreaming` and `startStreaming`); a stream that
-does not stop is ended by reconnecting the device, at most every 10 minutes. The TV's Bluetooth is not switched, and the dashboard does
+does not stop is ended by reconnecting the device, at most every 2 minutes. The TV's Bluetooth is not switched, and the dashboard does
 not edit firmware or configuration files. LG's service handles the connection and
 switches the sound output to Bluetooth; it may change the mute state, and on a
 C2 (webOS 9.2.2) LG then changes the picture mode and hides Game Optimizer

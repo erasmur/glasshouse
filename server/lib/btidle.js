@@ -9,8 +9,9 @@
  *
  * btaudiosrc answers a start with a stop and a start of its own. A second start
  * sent in between left the Bluetooth service streaming whatever it was told, so
- * nothing is sent until the state has settled. Stops without effect end in a
- * disconnect, and btkeep.js connects the device again.
+ * nothing is sent until the state has settled. LG's own starts, one for each app
+ * opened, can end up there too: stops without effect end in a disconnect, and
+ * btkeep.js connects the device again.
  *
  * Silence is read from the TV's mix with arecord, on a capture device of its
  * own: LG's stream takes the first one (hw:0,10) each time it starts. Without a
@@ -25,11 +26,11 @@ var lunaModule = require('./luna');
 var BLUETOOTH = 'com.webos.service.bluetooth2/a2dp/';
 var QUIET_MS = 5000;
 var SETTLE_MS = 2000;
-// For a command the state has not answered yet: a start took up to 0.9 s.
-var ANSWER_MS = 5000;
+// For a start the state has not answered yet, which took up to 0.9 s.
+var START_MS = 5000;
 var RETRY_MS = 10000;
 var STOP_TRIES = 3;
-var RECONNECT_AGAIN_MS = 600000;
+var RECONNECT_AGAIN_MS = 120000;
 // Peak of a 16-bit sample. The mix is exactly 0 with nothing playing (a C3, webOS 9).
 var QUIET_PEAK = 4;
 // Bytes from one sample looked at to the next: every eighth, left channel.
@@ -88,7 +89,7 @@ function audible(now) {
 function update() {
   var now = opts.now();
   if (!connected || sending || output !== 'bt_soundbar') return;
-  if (now - changedAt < SETTLE_MS || (sentAt > changedAt && now - sentAt < ANSWER_MS)) return;
+  if (now - changedAt < SETTLE_MS || (sentAt > changedAt && now - sentAt < (playing ? SETTLE_MS : START_MS))) return;
   var wanted = audible(now);
   if (wanted === playing) return;
   sentAt = now;
