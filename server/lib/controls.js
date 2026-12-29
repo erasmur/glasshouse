@@ -126,6 +126,8 @@ var historyModule = null;
 var backupModule = null;
 /** @type {typeof import('./resettime')} */
 var resettimeModule = null;
+/** @type {typeof import('./speakerblock')} */
+var speakerBlockModule = null;
 /** @type {typeof import('./home')} */
 var homeModule = null;
 /** @type {typeof import('./homebar')} */
@@ -657,6 +659,9 @@ function doControl(action, value, cb) {
     case 'soundOutput':
       var sOut = String(value || '').trim();
       if (!sOut) return cb({ ok: false, error: 'missing sound output' });
+      if (speakerBlockModule && speakerBlockModule.enabled() && speakerBlockModule.usesSpeakers(sOut)) {
+        return cb({ ok: false, error: msg('srv.speakerBlock.blocked', 'the TV speakers are blocked') });
+      }
       /* Home Assistant sends one id per name, and some names cover two ids
          that differ between firmware; the other is tried if the first is
          refused. */
@@ -697,6 +702,18 @@ function doControl(action, value, cb) {
         setOut(sOut, function (ok) {
           if (ok || !sAlias) return done(ok);
           setOut(sAlias, done);
+        });
+      });
+
+    case 'blockSpeakers':
+      if (!speakerBlockModule || !writeSettingsFn) return cb({ ok: false, error: 'not available' });
+      var blockOn = value === 'toggle' ? !speakerBlockModule.enabled() : (value === true || value === 'on' || value === 'true');
+      return writeSettingsFn({ blockSpeakers: blockOn }, function (err) {
+        if (err) return cb({ ok: false, error: err.message || String(err) });
+        config.blockSpeakers = blockOn;
+        speakerBlockModule.changed(function (r) {
+          telemetry.clearCache();
+          cb(r.ok ? { ok: true, blockSpeakers: blockOn } : r);
         });
       });
 
@@ -1640,6 +1657,7 @@ function init(opts) {
   if (opts.history) historyModule = opts.history;
   if (opts.backup) backupModule = opts.backup;
   if (opts.resettime) resettimeModule = opts.resettime;
+  if (opts.speakerBlock) speakerBlockModule = opts.speakerBlock;
   if (opts.home) homeModule = opts.home;
   if (opts.homeBar) homeBarModule = opts.homeBar;
   if (opts.republishDiscovery) republishDiscoveryFn = opts.republishDiscovery;

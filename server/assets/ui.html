@@ -581,6 +581,12 @@
             onchange="if (this.value) sendCommand('soundOutput', this.value)"></select>
         </div>
       </div>
+      <div class="set" id="block-speakers-set" hidden>
+        <div class="btns">
+          <button type="button" id="btn_blockspeakers" class="span-full" onclick="sendCommand('blockSpeakers', flip('btn_blockspeakers'))" aria-pressed="false"><span data-t="ctl.blockSpeakers">Block TV speakers</span> &middot; <span id="blockspeakers-state">&mdash;</span></button>
+        </div>
+        <div class="sub" data-t="ctl.blockSpeakers.desc">Sound only plays on headphones or another device. Without one, the TV is silent.</div>
+      </div>
       <!-- Paired Bluetooth audio devices, the same list and actions as the Audio tab. Shown only where the TV has the service. -->
       <div class="set" id="sound-bt-set" hidden>
         <div class="lbl" data-t="ctl.btDevice">Bluetooth device</div>

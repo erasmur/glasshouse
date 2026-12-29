@@ -427,7 +427,7 @@ var NOT_CARRIED = {
   resetAdId: 'action', clearAdCookies: 'action', privacyAllOff: 'action', sleepTimer: 'action',
   piccap: 'action', huesync: 'action', huesyncSetting: 'external Hue Sync app settings, not stored by Glasshouse', serviceMenuOpen: 'action', serviceMenuPin: 'action', tvAppInstall: 'action', tvAppRemove: 'action',
   rcu: 'action', keyboardText: 'action', keyboardKey: 'action', screensaver: 'action', toast: 'action',
-  screensaverRandomPool: 'choose',
+  screensaverRandomPool: 'choose', blockSpeakers: 'choose',
   powerOn: 'action', powerOff: 'action', reboot: 'action', refresherSchedule: 'action', refresherCancel: 'action',
   updateCheck: 'action', update: 'action', updateRollback: 'action', clearHistory: 'action',
   // Picture settings are kept per input and picture mode, and suit the panel.

@@ -850,5 +850,8 @@
  "pic.optimize.apply": {"text": "Anwenden", "from": "Apply"},
  "pic.compare": {"text": "Vergleichen", "from": "Compare"},
  "pic.compare.before": {"text": "Vorher", "from": "Before"},
- "pic.compare.after": {"text": "Nachher", "from": "After"}
+ "pic.compare.after": {"text": "Nachher", "from": "After"},
+ "ctl.blockSpeakers": {"text": "TV-Lautsprecher sperren", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "Ton kommt nur über Kopfhörer oder ein anderes Gerät. Ohne ein solches bleibt der Fernseher stumm.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "die TV-Lautsprecher sind gesperrt", "from": "the TV speakers are blocked"}
 }

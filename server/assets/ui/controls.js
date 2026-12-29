@@ -38,6 +38,15 @@ function toggleQuickBoot() { sendCommand('quickBoot', flip('btn_quickboot')); }
 function toggleHomeAutoLaunch(id) { sendCommand('homeAutoLaunch', flip(id || 'home-autolaunch')); }
 function toggleClockHour12() { sendCommand('clockHour12', flip('btn_clock12')); }
 function toggleLgLogo() { sendCommand('lgLogo', flip('btn_lglogo')); }
+function renderBlockSpeakers(on) {
+  const b = q('btn_blockspeakers');
+  if (!b) return;
+  q('block-speakers-set').hidden = on === undefined;
+  if (on) b.dataset.on = '1'; else delete b.dataset.on;
+  b.classList.toggle('on', !!on);
+  b.setAttribute('aria-pressed', String(!!on));
+  q('blockspeakers-state').textContent = on ? t('common.on', 'On') : t('common.off', 'Off');
+}
 function togglePiccap() { sendCommand('piccap', flip('btn_piccap')); }
 // Starting can take up to ~9 s of retries on the TV, which refuses setting
 // changes meanwhile: the settings are locked for it, as a setting change
@@ -128,6 +137,10 @@ function applyOptimistic(action, value) {
         b.classList.toggle('on', b.id.replace('es_', '') === es);
       }
     }
+  } else if (action === 'blockSpeakers') {
+    setLease('blockSpeakers', value === 'on');
+    holdVolumeControls();
+    renderBlockSpeakers(value === 'on');
   } else if (action === 'soundOutput') {
     const so = String(value);
     setLease('soundOutput', so);
@@ -387,7 +400,7 @@ async function sendCommand(action, value) {
     setTimeout(tick, 0);
   } finally {
     if (triggerBtn) triggerBtn.classList.remove('busy');
-    if (action === 'soundOutput') volSettleUntil = 0;
+    if (action === 'soundOutput' || action === 'blockSpeakers') volSettleUntil = 0;
     setBusy(false);
   }
 }

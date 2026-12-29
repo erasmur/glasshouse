@@ -4092,5 +4092,8 @@
  "pic.optimize.apply": {"from": "Apply", "text": "Käytä"},
  "pic.compare": {"from": "Compare", "text": "Vertaa"},
  "pic.compare.before": {"from": "Before", "text": "Ennen"},
- "pic.compare.after": {"from": "After", "text": "Jälkeen"}
+ "pic.compare.after": {"from": "After", "text": "Jälkeen"},
+ "ctl.blockSpeakers": {"text": "Estä TV:n kaiuttimet", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "Ääni kuuluu vain kuulokkeista tai muusta laitteesta. Ilman niitä TV on äänetön.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "TV:n kaiuttimet on estetty", "from": "the TV speakers are blocked"}
 }

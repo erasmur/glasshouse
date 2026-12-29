@@ -4034,5 +4034,8 @@
  "pic.optimize.apply": {"text": "Applica", "from": "Apply"},
  "pic.compare": {"text": "Confronta", "from": "Compare"},
  "pic.compare.before": {"text": "Prima", "from": "Before"},
- "pic.compare.after": {"text": "Dopo", "from": "After"}
+ "pic.compare.after": {"text": "Dopo", "from": "After"},
+ "ctl.blockSpeakers": {"text": "Blocca gli altoparlanti TV", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "L’audio viene riprodotto solo in cuffia o su un altro dispositivo. Senza, la TV resta muta.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "gli altoparlanti della TV sono bloccati", "from": "the TV speakers are blocked"}
 }

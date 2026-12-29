@@ -135,6 +135,7 @@ var game = require('./lib/game');
 var piccapTransport = require('./lib/piccap');
 var audioCapabilities = require('./lib/audio');
 var btAudio = require('./lib/btaudio');
+var speakerBlock = require('./lib/speakerblock');
 var huesyncTransport = require('./lib/huesync');
 var remotebuttons = require('./lib/remotebuttons');
 var remoteDetect = require('./lib/remotedetect');
@@ -278,6 +279,9 @@ var CONFIG = {
   // Nightly refresh reboot: align tvpowerd's 24-hour reboot with the nightly
   // power-down window to avoid the 4-hour drop to cold Power Off (#1288).
   nightlyRefresh: false,
+
+  // Keep the sound off the TV's own speakers. Switched from the Control tab.
+  blockSpeakers: false,
 
   // For testing the first-run setup wizard UI without touching TV settings or restarting.
   emulateSetup: false,
@@ -861,6 +865,7 @@ telemetry.init({
   power: power,
   resettime: resettime,
   remoteBattery: remoteBattery,
+  speakerBlock: speakerBlock,
   home: glasshouseHome,
   tvwebVersion: TVWEB_DISPLAY_VERSION
 });
@@ -887,6 +892,7 @@ var liveState = stateModule.init({
     tvChanged(ev);
   }
 });
+speakerBlock.init({ luna: luna, config: CONFIG, liveState: liveState, btAudio: btAudio });
 // Set once MQTT is up: publishes a change the TV reports without waiting.
 /** @type {function(Object): void} */
 var tvChanged = function () {};
@@ -991,6 +997,7 @@ controls.init({
   history: history,
   backup: backup,
   resettime: resettime,
+  speakerBlock: speakerBlock,
   home: glasshouseHome,
   republishDiscovery: function () { republishDiscovery(); },
   deviceNameChanged: function (name) { syslogForwarder.setHostname(name); },
@@ -2640,6 +2647,7 @@ if (!CLI_MODE) {
     launchedShowing: screensavers.launchedShowing, launchedRunning: screensavers.launchedRunning });
   screensavers.onLaunchedChange(saverPowerOff.launchedChanged);
   saverPowerOff.start();
+  speakerBlock.start();
 
   if (glasshouseHome && homePicture) startGlasshouseHome();
   else releaseUnloadedHome();

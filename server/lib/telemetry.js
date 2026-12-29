@@ -49,6 +49,8 @@ var gameModule = null;
 var powerModule = null;
 /** @type {typeof import('./remotebattery')} */
 var remoteBatteryModule = null;
+/** @type {typeof import('./speakerblock')} */
+var speakerBlockModule = null;
 /** @type {typeof import('./resettime')} */
 var resettimeModule = null;
 /** @type {typeof import('./home')} */
@@ -244,6 +246,7 @@ function init(opts) {
   powerModule = opts.power || null;
   resettimeModule = opts.resettime || null;
   remoteBatteryModule = opts.remoteBattery || null;
+  speakerBlockModule = opts.speakerBlock || null;
   homeModule = opts.home || null;
   tvwebVersionStr = opts.tvwebVersion || '0.0.0';
   loadHdmiSeen();
@@ -1260,6 +1263,7 @@ function soundOutputs(current, cb) {
     var values = res && res.values && res.values.arrayExt;
     lunaCachedFn('com.webos.service.config/getConfigs', { configNames: SOUND_OUT_CONFIGS }, 300000, function (c) {
       var ids = offeredSoundOutputs(values, c && c.configs, current);
+      if (speakerBlockModule) ids = speakerBlockModule.allowed(ids);
       if (ids.length) lastSoundOutputs = ids;
       cb(ids);
     });
@@ -2361,6 +2365,8 @@ function readSoundAndMediaStats(out, done) {
           soundOutputs(rawSnd, function (ids) {
             if (out.sound && ids.length) {
               out.sound.outputs = ids.map(function (id) { return { id: id, name: names.soundOutput(id).display }; });
+              // Offered where there is a headphone jack to send the sound to.
+              if (speakerBlockModule && ids.indexOf('headphone') !== -1) out.sound.speakers_blocked = speakerBlockModule.enabled();
             }
           });
 

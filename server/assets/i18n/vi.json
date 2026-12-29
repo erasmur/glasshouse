@@ -4036,5 +4036,8 @@
  "pic.optimize.apply": {"from": "Apply", "text": "Áp dụng"},
  "pic.compare": {"from": "Compare", "text": "So sánh"},
  "pic.compare.before": {"from": "Before", "text": "Trước"},
- "pic.compare.after": {"from": "After", "text": "Sau"}
+ "pic.compare.after": {"from": "After", "text": "Sau"},
+ "ctl.blockSpeakers": {"text": "Chặn loa TV", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "Âm thanh chỉ phát qua tai nghe hoặc thiết bị khác. Nếu không có, TV sẽ im lặng.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "loa TV đang bị chặn", "from": "the TV speakers are blocked"}
 }

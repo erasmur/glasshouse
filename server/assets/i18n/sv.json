@@ -4094,5 +4094,8 @@
  "pic.optimize.apply": {"from": "Apply", "text": "Använd"},
  "pic.compare": {"from": "Compare", "text": "Jämför"},
  "pic.compare.before": {"from": "Before", "text": "Före"},
- "pic.compare.after": {"from": "After", "text": "Efter"}
+ "pic.compare.after": {"from": "After", "text": "Efter"},
+ "ctl.blockSpeakers": {"text": "Blockera TV:ns högtalare", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "Ljudet spelas bara i hörlurar eller på en annan enhet. Utan en sådan är TV:n tyst.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "TV:ns högtalare är blockerade", "from": "the TV speakers are blocked"}
 }

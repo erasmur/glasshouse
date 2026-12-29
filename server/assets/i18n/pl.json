@@ -4094,5 +4094,8 @@
  "pic.optimize.apply": {"text": "Zastosuj", "from": "Apply"},
  "pic.compare": {"text": "Porównaj", "from": "Compare"},
  "pic.compare.before": {"text": "Przed", "from": "Before"},
- "pic.compare.after": {"text": "Po", "from": "After"}
+ "pic.compare.after": {"text": "Po", "from": "After"},
+ "ctl.blockSpeakers": {"text": "Zablokuj głośniki telewizora", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "Dźwięk jest odtwarzany tylko w słuchawkach lub na innym urządzeniu. Bez nich telewizor milczy.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "głośniki telewizora są zablokowane", "from": "the TV speakers are blocked"}
 }

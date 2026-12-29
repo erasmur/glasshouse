@@ -4020,5 +4020,8 @@
  "pic.optimize.apply": {"text": "تطبيق", "from": "Apply"},
  "pic.compare": {"text": "مقارنة", "from": "Compare"},
  "pic.compare.before": {"text": "قبل", "from": "Before"},
- "pic.compare.after": {"text": "بعد", "from": "After"}
+ "pic.compare.after": {"text": "بعد", "from": "After"},
+ "ctl.blockSpeakers": {"text": "حظر مكبرات صوت التلفاز", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "يُشغَّل الصوت على سماعات الرأس أو جهاز آخر فقط. وبدونها يبقى التلفاز صامتًا.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "مكبرات صوت التلفاز محظورة", "from": "the TV speakers are blocked"}
 }

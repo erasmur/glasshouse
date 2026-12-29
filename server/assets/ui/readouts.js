@@ -778,6 +778,8 @@ async function tick() {
     }
 
     if (d.sound) {
+      const blockLease = getLease('blockSpeakers', d.sound.speakers_blocked);
+      renderBlockSpeakers(blockLease !== undefined ? blockLease : d.sound.speakers_blocked);
       // The format of what is playing: set only while something plays.
       const fmtIn = d.sound.input;
       if (q('sound-format-set')) q('sound-format-set').hidden = !(fmtIn && fmtIn.codec);

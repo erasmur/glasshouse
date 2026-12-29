@@ -4161,5 +4161,8 @@
  "pic.optimize.apply": {"text": "Применить", "from": "Apply"},
  "pic.compare": {"text": "Сравнить", "from": "Compare"},
  "pic.compare.before": {"text": "До", "from": "Before"},
- "pic.compare.after": {"text": "После", "from": "After"}
+ "pic.compare.after": {"text": "После", "from": "After"},
+ "ctl.blockSpeakers": {"text": "Блокировать динамики ТВ", "from": "Block TV speakers"},
+ "ctl.blockSpeakers.desc": {"text": "Звук идёт только в наушники или на другое устройство. Без них телевизор молчит.", "from": "Sound only plays on headphones or another device. Without one, the TV is silent."},
+ "srv.speakerBlock.blocked": {"text": "динамики ТВ заблокированы", "from": "the TV speakers are blocked"}
 }
