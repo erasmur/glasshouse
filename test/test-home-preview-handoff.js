@@ -59,10 +59,9 @@ function setup(wallLoaded) {
     'function unloadWallVideo() { unloads++; wallVideoEl.removeAttribute("src"); }' +
     'function updateWall() { walls++; }' +
     'function blankPreview() { blanks++; releaseVideo(); }' +
-    'function releaseMse() {}' +
     between('  var PREVIEW_START_MS', '  var PREVIEW_SIGNAL_MS') +
     'var PREVIEW_SIGNAL_TRIES = 3, PREVIEW_CHANNEL_INFO_MS = 1500;' +
-    'var tilePreview = { gen: 0, timer: null, playing: false, opening: null }, tvStream = { gen: 0, claim: -1, item: null };' +
+    'var tilePreview = { gen: 0, timer: null, playing: false, opening: null }, tvStream = { gen: 0, claim: -1, item: null }, iptv = { tvStream: tvStream, releaseMse: function () {} };' +
     between('  function releaseVideo(', '  function stopPreview()') +
     between('  function startPreview(target) {', '  function checkSignal(') +
     between('  function previewHoldsVideo() {', '  /*\n   * How much of the wallpaper') +
@@ -123,5 +122,26 @@ assert.strictEqual(c.run('previewHoldsVideo()'), false, 'a stopped preview no lo
 tick();
 assert.strictEqual(c.pv.children.length, 0, 'a stopped preview is not opened');
 console.log('  ✓ a preview stopped in the wait is not opened');
+
+// A moving track and the end of its frame see the same live tile.
+(function () {
+  var track = { style: {} }, positions = [], tile = {};
+  var dev = { x: 0, target: 32, max: 64, gv: 0, v: 0 };
+  var row = { querySelector: function () { return track; }, contains: function (el) { return el === tile; } };
+  var run = sandbox({
+    tracks: { dev: dev },
+    rowElOf: function () { return row; }, trackOf: function () { return dev; },
+    liveTile: tile, placeTilePreview: function (el) {
+      assert.strictEqual(el, tile);
+      positions.push(track.style.transform);
+    },
+    glide: null, lastFrame: 0, smoothScroll: false, renderWaiting: false, animating: true, settle: function () {}
+  }, between('  function paint(key', '  // Rows just rebuilt') +
+     between('  function tick(now)', '  /*\n   * Once a row has stopped'));
+  run('tick(16)');
+  assert.deepEqual(positions, ['translateX(-32px)'], 'one placement after the track moves');
+  run("tracks.dev.x = 12; paint('dev')");
+  assert.deepEqual(positions, ['translateX(-32px)', 'translateX(-12px)'], 'instant movement also places the preview');
+})();
 
 console.log('test-home-preview-handoff.js passed');

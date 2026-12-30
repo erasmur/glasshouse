@@ -45,7 +45,20 @@ var many = ask.parse({ title: 'x', options: ['a', 'b', 'c', 'd', 'e'], timeout: 
 assert.strictEqual(many.options.length, 4);
 assert.strictEqual(many.timeout, 600);
 assert.strictEqual(many.focus, 3);
+// keyDelay: none unless asked, at most 10 s.
+assert.strictEqual(many.keyDelay, 0);
+assert.strictEqual(ask.parse({ title: 'x', keyDelay: 2.5 }).question.keyDelay, 2.5);
+assert.strictEqual(ask.parse({ title: 'x', keyDelay: '3' }).question.keyDelay, 3);
+assert.strictEqual(ask.parse({ title: 'x', keyDelay: 60 }).question.keyDelay, 10);
+assert.strictEqual(ask.parse({ title: 'x', keyDelay: -1 }).question.keyDelay, 0);
+assert.strictEqual(ask.parse({ title: 'x', keyDelay: 'soon' }).question.keyDelay, 0);
 console.log('  ✓ a question is read from text or JSON, with options capped and Yes/No by default');
+console.log('  ✓ its key delay is none unless asked, and at most 10 s');
+// look: the corner card only when asked for, the middle one otherwise.
+assert.strictEqual(many.look, 'middle');
+assert.strictEqual(ask.parse({ title: 'x', look: 'corner' }).question.look, 'corner');
+assert.strictEqual(ask.parse({ title: 'x', look: 'banner' }).question.look, 'middle');
+console.log('  ✓ the corner look only when asked for');
 
 // First question: installed, then launched; the answer is published once.
 var result = null;
@@ -64,6 +77,7 @@ var cur = ask.current(token);
 assert.strictEqual(cur.title, 'Cinema?');
 assert.strictEqual(cur.options[1].label, 'Nej');
 assert.strictEqual(cur.token, undefined, 'the token is not handed back');
+assert.strictEqual(cur.keyDelay, 0, 'the page is told its key delay');
 assert.strictEqual(ask.answer(token, 'maybe'), false, 'an option not offered is refused');
 assert.strictEqual(ask.answer(String(cur.seq), 'ja'), false, 'the seq alone answers nothing');
 assert.strictEqual(ask.answer('', 'ja'), false);
@@ -124,5 +138,32 @@ assert.strictEqual(result.ok, false);
 assert.deepEqual(events, [{ event_type: 'failed', id: 'nope' }]);
 assert.strictEqual(ask.current(tok()), null);
 console.log('  ✓ a launch the TV refuses is published as failed');
+
+// An answer followed on the card: progress reaches only that card's page.
+refuseLaunch = false;
+ask.ask({ id: 'upd', title: 'Update?', options: [{ id: 'go', label: 'Go' }, { id: 'no', label: 'No' }] });
+var updToken = tok();
+assert.strictEqual(ask.progress('upd', { title: 'Updating', step: 1, steps: 4 }), false, 'nothing to follow before an answer');
+assert.strictEqual(ask.answer(updToken, 'go'), true);
+assert.strictEqual(ask.progress('other', { title: 'x' }), false, 'another question\'s id shows nothing');
+assert.strictEqual(ask.progress('upd', { title: 'Updating', message: 'Downloading', step: 2, steps: 4, state: 'working', doneText: 'Done' }), true);
+assert.deepEqual(ask.progressFor(updToken), { title: 'Updating', message: 'Downloading', step: 2, steps: 4, state: 'working', doneText: 'Done' });
+assert.strictEqual(ask.progressFor('0000'), null, 'another token reads nothing');
+assert.strictEqual(ask.progressFor(''), null);
+ask.progress('upd', { title: 'Updating', step: 9, steps: 4, state: 'bogus' });
+assert.strictEqual(ask.progressFor(updToken).state, 'working', 'an unknown state is shown as working');
+console.log('  ✓ an answer can be followed on its card, by that card only');
+
+// A camera card going up ends the question at once, as the TV closes its window.
+events = [];
+refuseLaunch = false;
+var shown = 0;
+ask.init({ onShow: function () { shown++; } });
+ask.ask({ id: 'lights', title: 'Lights?' });
+assert.strictEqual(shown, 1, 'the camera card up is told to give way');
+assert.strictEqual(ask.replace(), true);
+assert.strictEqual(ask.replace(), false);
+assert.deepEqual(events, [{ event_type: 'replaced', id: 'lights' }]);
+console.log('  ✓ a question gives way to a camera card with replaced');
 
 console.log('\nALL test-ask.js assertions passed!\n');

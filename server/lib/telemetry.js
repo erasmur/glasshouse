@@ -13,14 +13,16 @@ var dns = require('dns');
 var net = require('net');
 var readTrimmed = require('./util').readTrimmed;
 var toInt = require('./util').toInt;
+var signalInfoSupported = require('./util').signalInfoSupported;
 var localAddress4 = require('./util').localAddress4;
 var localAddress6 = require('./util').localAddress6;
 var hexColor = require('./util').hexColor;
 var path = require('path');
-var execFile = require('child_process').execFile;
+var execFile = require('./children').execFile;
 var names = require('./names');
 var hdmiLink = require('./hdmilink');
 var audio = require('./audio');
+var evenRate = require('./evenrate');
 var power = require('./power');
 var timers = require('./timers');
 
@@ -41,6 +43,8 @@ var configObj = null;
 var oledModule = null;
 /** @type {typeof import('./privacy')} */
 var privacyModule = null;
+var btStandbyModule = null;
+var usbPowerModule = null;
 /** @type {typeof import('./screensavers')} */
 var screensaversModule = null;
 /** @type {typeof import('./game')} */
@@ -71,7 +75,47 @@ var HARDWARE_INFO = {
 
 var hasLogoLight = null;   // null = not yet determined
 var powerTimersSeen = null; // LG's On and Off Timers, once the TV's settings are read
+/*
+ * Whether the TV has given a light sensor reading, kept across restarts as
+ * Player State is: Ambient Light is withheld until it has, and while it lived
+ * only in memory, a restart whose first reads failed (a TV starting from
+ * standby) took the entity out of Home Assistant and left its statistics
+ * without one, until a reading put it back.
+ */
+var LIGHT_SENSOR_SEEN_FILE = '/var/lib/tvweb/light_sensor_seen';
 var hasLightSensor = false;
+function noteLightSensorSeen() {
+  if (hasLightSensor) return;
+  hasLightSensor = true;
+  try { fs.writeFileSync(LIGHT_SENSOR_SEEN_FILE, '1\n', 'utf8'); } catch (e) {}
+}
+/*
+ * Whether the light sensor's reading is of the room now. On a B8 (webOS 4.4)
+ * it is read only while Energy saving is on Auto, and any other step leaves
+ * the last value standing for good. On a TV where something else keeps the
+ * sensor going the value still moves: twice, as the first can be a change made
+ * on the way out of Auto, and lately.
+ */
+var LIGHT_MOVED_MS = 10 * 60 * 1000;
+var lightOffAuto = null; // { lux, moves, at } since Auto was left
+var lightAskAgain = false;
+var lightStep = null;    // the step last read, kept over a read that fails
+function lightIsLive(step, lux) {
+  if (step) lightStep = step;
+  if (!lightStep || lightStep === 'auto') {
+    // Just back on Auto: the reading in hand is from before, so ask again.
+    lightAskAgain = !!lightOffAuto;
+    lightOffAuto = null;
+    return !lightAskAgain;
+  }
+  if (!lightOffAuto) lightOffAuto = { lux: lux, moves: 0, at: 0 };
+  if (lux !== lightOffAuto.lux) {
+    lightOffAuto.lux = lux;
+    lightOffAuto.moves++;
+    lightOffAuto.at = Date.now();
+  }
+  return lightOffAuto.moves >= 2 && Date.now() - lightOffAuto.at < LIGHT_MOVED_MS;
+}
 var lightSensorFailures = 0;
 var lastLightSensorProbe = 0;
 /*
@@ -232,8 +276,21 @@ var SOC_ARCH = {
 };
 
 
+var siliconDeferredTimer = null;
+var SILICON_INFO_TRIES = 3;
+var SILICON_INFO_RETRY_MS = 3000;
+var SILICON_DEFERRED_MS = [15000, 45000];
+var siliconTries = SILICON_INFO_TRIES;
+var siliconRetryMs = SILICON_INFO_RETRY_MS;
+var siliconDeferredMs = SILICON_DEFERRED_MS;
+var onSiliconInfoFn = null;
+
 function init(opts) {
   opts = opts || {};
+  if (siliconDeferredTimer) {
+    clearTimeout(siliconDeferredTimer);
+    siliconDeferredTimer = null;
+  }
   lunaFn = opts.luna;
   lunaFirstFn = opts.lunaFirst || null;
   lunaCachedFn = opts.lunaCached;
@@ -241,6 +298,8 @@ function init(opts) {
   configObj = opts.config;
   oledModule = opts.oled;
   privacyModule = opts.privacy;
+  btStandbyModule = opts.btStandby || null;
+  usbPowerModule = opts.usbPower || null;
   screensaversModule = opts.screensavers;
   gameModule = opts.game;
   powerModule = opts.power || null;
@@ -248,9 +307,16 @@ function init(opts) {
   remoteBatteryModule = opts.remoteBattery || null;
   speakerBlockModule = opts.speakerBlock || null;
   homeModule = opts.home || null;
+  directVolumeFn = typeof opts.directVolume === 'function' ? opts.directVolume : function () { return null; };
+  soundSystemLevelFn = typeof opts.soundSystemLevel === 'function' ? opts.soundSystemLevel : function () { return -1; };
+  onSiliconInfoFn = typeof opts.onSiliconInfo === 'function' ? opts.onSiliconInfo : null;
+  siliconTries = typeof opts.siliconInfoTries === 'number' ? opts.siliconInfoTries : SILICON_INFO_TRIES;
+  siliconRetryMs = typeof opts.siliconInfoRetryMs === 'number' ? opts.siliconInfoRetryMs : SILICON_INFO_RETRY_MS;
+  siliconDeferredMs = Array.isArray(opts.siliconDeferredMs) ? opts.siliconDeferredMs : SILICON_DEFERRED_MS;
   tvwebVersionStr = opts.tvwebVersion || '0.0.0';
   loadHdmiSeen();
   hasMediaState = readTrimmed(MEDIA_SEEN_FILE) !== null;
+  hasLightSensor = readTrimmed(LIGHT_SENSOR_SEEN_FILE) !== null;
 }
 
 function meminfo() {
@@ -271,11 +337,43 @@ function emmcInfo() {
   if (EMMC_CACHE) return EMMC_CACHE;
   var raw = readTrimmed('/sys/block/mmcblk0/device/life_time');
   var eolRaw = readTrimmed('/sys/block/mmcblk0/device/pre_eol_info');
+  EMMC_CACHE = emmcWearOf(raw, eolRaw);
+  return EMMC_CACHE;
+}
+
+/*
+ * webOS 2's kernel (3.16) has no life_time or pre_eol_info, but shows the
+ * card's whole register block in debugfs, which it asks the card for with the
+ * read every start makes. Mounted for that one read, once per server start.
+ * Bytes 267 to 269 are the same three values, from eMMC 5.0 (byte 192, 7) on.
+ */
+var EXT_CSD_READ = 'd=/tmp/glasshouse-debugfs; mkdir -p $d && mount -t debugfs none $d || exit 1; ' +
+  'cat $d/mmc0/mmc0:*/ext_csd; umount $d; rmdir $d';
+function emmcFromCard(cb) {
+  cb = cb || function () {};
+  if (EMMC_WEAR_PRESENT || !/^2\./.test(String(detectWebosVersion() || ''))) return cb(false);
+  execFile('/bin/sh', ['-c', EXT_CSD_READ], { timeout: 5000 }, function (err, stdout) {
+    var card = emmcFromRegisters(stdout);
+    if (!card) return cb(false);
+    EMMC_CACHE = card;
+    EMMC_WEAR_PRESENT = true;
+    cb(true);
+  });
+}
+
+function emmcFromRegisters(text) {
+  var hex = String(text || '').trim();
+  if (!/^[0-9a-f]{1024}$/i.test(hex)) return null;
+  function at(i) { return hex.substr(i * 2, 2); }
+  if (parseInt(at(192), 16) < 7 || !(parseInt(at(268), 16) || parseInt(at(269), 16))) return null;
+  return emmcWearOf('0x' + at(268) + ' 0x' + at(269), '0x' + at(267));
+}
+
+function emmcWearOf(raw, eolRaw) {
   var eolState = names.emmcEol(parseInt(eolRaw, 16));
   var eol = eolState ? eolState.display : 'unknown';
   if (!raw) {
-    EMMC_CACHE = { life: 'unknown', wear: 'unknown', health: 'unknown', eol: eol, life_est_a: null, life_est_b: null };
-    return EMMC_CACHE;
+    return { life: 'unknown', wear: 'unknown', health: 'unknown', eol: eol, life_est_a: null, life_est_b: null };
   }
 
   var parts = raw.split(/\s+/), wearList = [], minHealth = 100;
@@ -304,7 +402,7 @@ function emmcInfo() {
   }
   var wearStr = uniqWear.length ? uniqWear.join(' / ') : '0-10%';
   var healthStr = (minHealth >= 90) ? '>90% (Healthy)' : (minHealth + '% remaining');
-  EMMC_CACHE = {
+  return {
     life: wearStr,
     wear: wearStr,
     health: healthStr,
@@ -312,7 +410,6 @@ function emmcInfo() {
     life_est_a: estimates.length > 0 ? estimates[0] : null,
     life_est_b: estimates.length > 1 ? estimates[1] : null
   };
-  return EMMC_CACHE;
 }
 
 // In millidegrees, which the kernel's thermal zone reads in; LG's file has
@@ -651,6 +748,47 @@ function realtekField(raw, key) {
   return m ? m[1].trim() : null;
 }
 
+/*
+ * The rates sources send. The receiver measures a hundredth or so off: a C4
+ * reads 5999 for 60 Hz and 5994 for 59.94, which are apart enough to tell.
+ */
+var SOURCE_RATES = [23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94, 60, 100, 119.88, 120, 143.856, 144];
+var RATE_SLACK_HZ = 0.02;
+
+/*
+ * The rate the receiver measures, to two decimals, or null where the TV does
+ * not write one. cvi_vfreq and Realtek's link_frame_rate_x100_hz are in
+ * hundredths of a hertz. The rate in Sig is rounded down (a G3 read 23 for
+ * 24.00 Hz) and stays at the mode's own rate under QMS, where a source changes
+ * rate without changing mode: a C4 read 59 there for 24 Hz (#565). cvi_vfreq
+ * keeps its last value once a source is gone, so it counts only with a signal.
+ */
+function measuredRate(raw) {
+  var m = raw.match(/cvi_vfreq\[(\d+)\]/i) || raw.match(/^\s*link_frame_rate_x100_hz\s*:\s*(\d+)/m);
+  var hz = m ? parseInt(m[1], 10) / 100 : 0;
+  if (!(hz > 0)) {
+    var tenths = raw.match(/^\s*timing_v_freq\s*:\s*(\d+)/m);
+    hz = tenths ? parseInt(tenths[1], 10) / 10 : 0;
+  }
+  if (!(hz > 0)) return null;
+  var near = hz, off = RATE_SLACK_HZ;
+  SOURCE_RATES.forEach(function (rate) {
+    var d = Math.abs(rate - hz);
+    if (d <= off) { near = rate; off = d; }
+  });
+  return Math.round(near * 100) / 100;
+}
+
+// isFreeSync is the VRR mode rather than a flag: 1 for FreeSync, 2 for HDMI
+// Forum VRR, which G-SYNC uses over HDMI (a PC at 4K120 on a C4, webOS 9,
+// #475). Any mode but 0 is VRR. null where the TV reports neither line.
+function vrrActive(raw) {
+  var mode = raw.match(/isFreeSync\[(\d+)\]/i);
+  var range = raw.match(/VRR Min\[(\d+)\]\/Max\[(\d+)\]/i);
+  if (!mode && !range) return null;
+  return !!((mode && mode[1] !== '0') || (range && (parseInt(range[1], 10) > 0 || parseInt(range[2], 10) > 0)));
+}
+
 var REALTEK_CHROMA = { '0': 'R444', '1': 'Y422', '2': 'Y444', '3': 'Y420' };
 
 function parseRealtekTiming(raw) {
@@ -658,9 +796,7 @@ function parseRealtekTiming(raw) {
   var locked = realtekField(raw, 'phy_lock_status') === '1';
   var width = toInt(realtekField(raw, 'timing_active_w'), 0) || toInt(realtekField(raw, 'link_video_width'), 0);
   var height = toInt(realtekField(raw, 'timing_active_h'), 0) || toInt(realtekField(raw, 'link_video_height'), 0);
-  var rate100 = toInt(realtekField(raw, 'link_frame_rate_x100_hz'), 0);
-  var vFreq10 = toInt(realtekField(raw, 'timing_v_freq'), 0);
-  var refresh = rate100 > 0 ? Math.round(rate100 / 100) : (vFreq10 > 0 ? Math.round(vFreq10 / 10) : 0);
+  var refresh = measuredRate(raw);
   var clockKhz = toInt(realtekField(raw, 'pixel_clock_khz'), 0) || toInt(realtekField(raw, 'phy_tmds_clk_khz'), 0);
   var vic = VIC_SIZES[toInt(realtekField(raw, 'avi_vic'), 0)];
   if (vic && width > 0 && height > 0 && Math.abs(vic[0] - width) <= 2 && Math.abs(vic[1] - height) <= 2) {
@@ -706,6 +842,8 @@ function parseTiming(raw) {
       }
     }
   }
+  // With VRR on the measured rate would follow the game, so the mode's is kept.
+  if (!vrrActive(raw)) refresh = measuredRate(raw) || refresh;
   // The newer driver keeps a source's last timing in its stable section after
   // the source sleeps, with PHY Lock[0] and 5V still present, so where it
   // reports the lock, the lock alone says a source is sending.
@@ -762,12 +900,15 @@ function parseRemoteInfo(raw) {
   if (!raw) return null;
   // The threshold pair has its "(M)" straight after the first number.
   var bMatch = raw.match(/Battery\s*=\s*(\d+)\s*(\()?/i);
+  var tMatch = raw.match(/Battery\s*=\s*(\d+)\s*\(M\)\s+(\d+)\s*\(L\)/i);
   var nMatch = raw.match(/Name\s*=\s*([^\r\n]+)/i);
   var macMatch = raw.match(/BDAddr\s*=\s*([^\r\n]+)/i);
   var fwMatch = raw.match(/fwVer\s*=\s*([^\r\n]+)/i);
   if (!bMatch && !nMatch) return null;
   return {
     battery: bMatch && !bMatch[2] ? parseInt(bMatch[1], 10) : null,
+    batteryMid: tMatch ? parseInt(tMatch[1], 10) : null,
+    batteryLow: tMatch ? parseInt(tMatch[2], 10) : null,
     model: nMatch ? nMatch[1].trim() : null,
     mac: macMatch ? macMatch[1].trim() : null,
     firmware: fwMatch ? fwMatch[1].trim() : null,
@@ -880,22 +1021,13 @@ function hdmiDiagnostics(raw, port) {
 
   var link = hdmiLinkFields(raw);
   var allmMatch = raw.match(/isAllm\[(\d+)\]/i);
-  var vrrMatch = raw.match(/isFreeSync\[(\d+)\]/i);
-  var vrrMinMax = raw.match(/VRR Min\[(\d+)\]\/Max\[(\d+)\]/i);
-
-  // isFreeSync is the VRR mode rather than a flag: 1 for FreeSync, 2 for
-  // HDMI Forum VRR, which G-SYNC uses over HDMI (a PC at 4K120 on a C4,
-  // webOS 9, #475). Any mode but 0 is VRR.
-  var isVrr = (vrrMatch && vrrMatch[1] !== '0') ||
-              (vrrMinMax && (parseInt(vrrMinMax[1], 10) > 0 || parseInt(vrrMinMax[2], 10) > 0));
-
   return {
     port: port,
     phy_mode: link.phy_mode ? names.hdmiPhyMode(link.phy_mode, link.tmds_clock_khz).display : null,
     chroma: link.chroma ? names.hdmiChroma(link.chroma).display : null,
     hdcp: link.hdcp ? names.hdmiHdcp(link.hdcp).display : null,
     allm: allmMatch ? (allmMatch[1] === '1') : null,
-    vrr: (vrrMatch || vrrMinMax) ? !!isVrr : null,
+    vrr: vrrActive(raw),
     qms: link.qms
   };
 }
@@ -956,16 +1088,23 @@ function hdmiSources(status, map) {
  * HDMI view uses. cb({ 1: { powered, locked } }); an input whose driver has
  * no +5V field (the HDMI 2.0 driver of webOS 4) is left out.
  */
+/*
+ * Not held for configd: Glasshouse Home's catalogue waits on this, and the
+ * first ask after a start is a luna-send. Right after a C6 (webOS 11.2.0)
+ * booted it took 237 ms of the catalogue's 253, and a reply up to 3.3 s was
+ * seen at a start. Until the map is known the base table is used, which every
+ * board measured matches, and the map is read for next time.
+ */
 function hdmiSignalByInput(cb) {
-  hdmiReceiverMap(function (map) {
-    var status = readHdmiStatus();
-    var out = {};
-    hdmiSources(status, map).forEach(function (src) {
-      var raw = status[src.receiver] || '';
-      out[src.input] = { powered: src.powered, locked: /PHY\s+Lock\[1\]/i.test(raw) || realtekField(raw, 'phy_lock_status') === '1' };
-    });
-    cb(out);
+  if (hdmiReceivers === undefined) hdmiReceiverMap(function () {});
+  var map = hdmiReceivers || HDMI_BASE_MAP;
+  var status = readHdmiStatus();
+  var out = {};
+  hdmiSources(status, map).forEach(function (src) {
+    var raw = status[src.receiver] || '';
+    out[src.input] = { powered: src.powered, locked: /PHY\s+Lock\[1\]/i.test(raw) || realtekField(raw, 'phy_lock_status') === '1' };
   });
+  cb(out);
 }
 
 /*
@@ -1564,10 +1703,13 @@ function hdmiInputs(cb) {
                        devs[d].lastUniqueId !== -1;
           var plugIn = typeof devs[d].hdmiPlugIn === 'boolean' ? devs[d].hdmiPlugIn
             : cableTold && devs[d].connected === true;
-          var seen = !!(hasCec || plugIn || (devs[d].subCount > 0));
-          // HDMI_2 is com.webos.app.hdmi2, for firmware that leaves appId out.
           var appId = devs[d].appId || names.inputAppId(key);
           var portNum = names.hdmiPort(key);
+          var isEarcPort = portNum === earcPort || devs[d].port === earcPort;
+          var arcDeviceSeen = !!(res && res.arcDevice === true && isEarcPort &&
+            devs[d].hdmiPlugIn !== false && devs[d].connected !== false);
+          var seen = !!(hasCec || plugIn || (devs[d].subCount > 0) || arcDeviceSeen);
+          // HDMI_2 is com.webos.app.hdmi2, for firmware that leaves appId out.
           inputs.push({
             id: devs[d].id,
             port: devs[d].port,
@@ -1599,6 +1741,9 @@ function hdmiInputs(cb) {
             var tl = inputs[k].link && inputs[k].link.locked ? hdmiLink.tally(receiver) : null;
             if (inputs[k].link) {
               inputs[k].link.errors = tl ? tl.errors : null;
+              // A counter of the TV's is full: there were this many or more.
+              inputs[k].link.errorsAtLeast = !!(tl && tl.atLeast);
+              delete inputs[k].link.errorLanes;
               inputs[k].link.corrected = tl ? tl.corrected : null;
               inputs[k].link.errorsSince = tl ? tl.since : null;
             }
@@ -1615,13 +1760,62 @@ function procName(comm, args) {
   var bin = String(args).split(/\s+/)[0].replace(/^.*\//, '');
 
   if (bin === 'WebAppMgr') {
-    var app = args.match(/\/usr\/palm\/applications\/([^\/\s]+)/);
-    if (app) return 'WebAppMgr (' + app[1].replace(/^com\.webos\.app\./, '') + ')';
     var type = args.match(/--type=(\w+)/);
     return 'WebAppMgr (' + (type ? type[1] : 'browser') + ')';
   }
 
   return (comm && comm.length < 15) ? comm : (bin || comm);
+}
+
+// A browser command line can mention LG's browser even with no browser
+// window open. Only a renderer with one current owner gets an app name.
+var GLASSHOUSE_PROCESSES = {
+  'com.tvweb.home': 'Glasshouse Home',
+  'com.tvweb.homebar': 'Glasshouse Bar',
+  'com.tvweb.habar': 'Glasshouse Home Assistant Bar',
+  'com.tvweb.settingsbar': 'Glasshouse Settings',
+  'com.tvweb.inputbar': 'Glasshouse Input Bar',
+  'com.tvweb.iptv': 'Glasshouse IPTV',
+  'com.tvweb.hacamera': 'Glasshouse Camera',
+  'com.tvweb.homeinput': 'Glasshouse Home input'
+};
+
+function rendererStart(pid) {
+  var stat = readTrimmed('/proc/' + pid + '/stat');
+  return stat && stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+}
+
+function labelProcesses(result, samples, cb) {
+  var starts = {};
+  var renderers = result.top.filter(function (row) {
+    if (row.name === 'WebAppMgr (browser)' || row.name === 'surface-manager' ||
+        row.name === 'surface-manager-starfish') row.shared = true;
+    if (row.name !== 'WebAppMgr (renderer)') return false;
+    starts[row.pid] = samples ? samples[row.pid].start : rendererStart(row.pid);
+    return !!starts[row.pid];
+  });
+  if (!renderers.length || !lunaFn) return cb(result);
+  lunaFn('com.webos.applicationManager/running', {}, function (res) {
+    if (!res || res.returnValue === false || !Array.isArray(res.running)) return cb(result);
+    var owners = Object.create(null);
+    res.running.forEach(function (app) {
+      if (!app || typeof app.id !== 'string' || !app.id) return;
+      var pid = String(app.webprocessid || (app.appType === 'web' && app.processid) || '').trim();
+      if (!/^[1-9][0-9]*$/.test(pid)) return;
+      owners[pid] = owners[pid] === undefined || owners[pid] === app.id ? app.id : null;
+    });
+    renderers.forEach(function (row) {
+      var id = owners[row.pid];
+      // A PID may have been recycled while the app list was in flight.
+      if (id === undefined || starts[row.pid] !== rendererStart(row.pid)) return;
+      if (id === null) { row.shared = true; return; }
+      row.appId = id;
+      if (homeModule && id === homeModule.LG_HOME && homeModule.replacesLgHome()) id = 'com.tvweb.home';
+      var title = GLASSHOUSE_PROCESSES[id] || appTitle(id);
+      row.appName = typeof title === 'string' ? title : id;
+    });
+    cb(result);
+  });
 }
 
 function sampleCpuTicks() {
@@ -1642,6 +1836,7 @@ function sampleCpuTicks() {
       if (close < 0) continue;
       var f = raw.slice(close + 2).split(' ');
       out.procs[entries[n]] = {
+        start: f[19],
         ticks: toInt(f[11], 0) + toInt(f[12], 0),
         comm: raw.slice(raw.indexOf('(') + 1, close)
       };
@@ -1674,13 +1869,13 @@ function collectCpuProcesses(cb, retried) {
     }
 
     var r = cpuProcessRows(first, second, elapsed);
-    cb({
+    labelProcesses({
       ok: true,
       windowMs: CPU_WINDOW_MS,
       busy: r.busy,
       active: r.rows.length,
       top: r.rows.slice(0, 10)
-    });
+    }, second.procs, cb);
   }, CPU_WINDOW_MS);
 }
 
@@ -1690,7 +1885,7 @@ function cpuProcessRows(first, second, elapsed) {
   for (var pid in second.procs) {
     if (!second.procs.hasOwnProperty(pid)) continue;
     var was = first.procs[pid];
-    if (!was) continue;
+    if (!was || was.start !== second.procs[pid].start) continue;
     var delta = second.procs[pid].ticks - was.ticks;
     if (delta <= 0) continue;
     var pct = delta / elapsed * 100;
@@ -1712,7 +1907,7 @@ function collectProcesses(all, cb) {
     var res = parseProcesses(stdout, all);
     var memTotalKb = meminfo().MemTotal || 0;
     if (memTotalKb > 0) res.ramMb = Math.round(memTotalKb / 1024 * 10) / 10;
-    cb(res);
+    labelProcesses(res, null, cb);
   });
 }
 
@@ -1760,8 +1955,22 @@ function detectWebosVersion(sdkVersion) {
   return null;
 }
 
+/*
+ * Whether this is a "webOS TV Lite" build, as nyx names it in os_info.json's
+ * webos_name (a 43UQ7500PSF on 7.6.0-1902). /etc/issue says webOS TV there too.
+ */
+function isWebosLite() {
+  var raw = readTrimmed('/var/run/nyx/os_info.json');
+  if (!raw) return false;
+  try { return /\blite\b/i.test(String(JSON.parse(raw).webos_name || '')); } catch (e) { return false; }
+}
+
 function isDummyCell(cell) {
   return !cell || !/[1-9a-zA-Z]/.test(cell);
+}
+
+function isSiliconUnsupported(res) {
+  return !!(res && res.returnValue === false && /not handled|not found|unknown method/i.test(String(res.errorText || '')));
 }
 
 function detectHardwareInfo(sdkVersion, cb) {
@@ -1791,18 +2000,48 @@ function detectHardwareInfo(sdkVersion, cb) {
     return;
   }
 
-  function readSiliconInfo() {
-    (lunaFirstFn || lunaFn)('com.webos.service.panelcontroller/getOledCellInfo', {}, function (cellRes) {
-      if (cellRes && cellRes.cellInfo && !isDummyCell(cellRes.cellInfo)) {
-        HARDWARE_INFO.cell = cellRes.cellInfo;
+  function querySiliconInfo(useFirst, onDone) {
+    var via = (useFirst && lunaFirstFn) || lunaFn;
+    via('com.webos.service.panelcontroller/getOledCellInfo', {}, function (cellRes) {
+      if (!(cellRes && cellRes.cellInfo && !isDummyCell(cellRes.cellInfo))) {
+        return onDone(isSiliconUnsupported(cellRes) ? 'unsupported' : 'empty');
       }
-      (lunaFirstFn || lunaFn)('com.webos.service.panelcontroller/getOledTconInfo', {}, function (tconRes) {
+      HARDWARE_INFO.cell = cellRes.cellInfo;
+      via('com.webos.service.panelcontroller/getOledTconInfo', {}, function (tconRes) {
         if (HARDWARE_INFO.cell && tconRes && tconRes.tconParamForInstart) {
           HARDWARE_INFO.tconFirmware = tconRes.tconParamForInstart.tconFpgaFirmwareVer || null;
           HARDWARE_INFO.tconModule = tconRes.tconParamForInstart.tconModuleInfo || null;
         }
-        if (cb) cb();
+        onDone('ok');
       });
+    });
+  }
+
+  function scheduleSiliconRetry(idx) {
+    if (HARDWARE_INFO.cell || idx >= siliconDeferredMs.length || !lunaFn) return;
+    if (siliconDeferredTimer) clearTimeout(siliconDeferredTimer);
+    siliconDeferredTimer = setTimeout(function () {
+      siliconDeferredTimer = null;
+      if (HARDWARE_INFO.cell || !lunaFn) return;
+      querySiliconInfo(false, function (status) {
+        if (status === 'ok') {
+          if (onSiliconInfoFn) onSiliconInfoFn();
+          return;
+        }
+        if (status === 'empty') scheduleSiliconRetry(idx + 1);
+      });
+    }, siliconDeferredMs[idx]);
+    if (siliconDeferredTimer.unref) siliconDeferredTimer.unref();
+  }
+
+  function readSiliconInfo(triesLeft) {
+    if (triesLeft === undefined) triesLeft = Math.max(0, siliconTries - 1);
+    querySiliconInfo(true, function (status) {
+      if (status === 'empty' && triesLeft > 0) {
+        return setTimeout(function () { readSiliconInfo(triesLeft - 1); }, siliconRetryMs);
+      }
+      if (status === 'empty') scheduleSiliconRetry(0);
+      if (cb) cb();
     });
   }
 
@@ -1946,7 +2185,23 @@ function armStatsSafety(ms) {
   }, ms);
 }
 
+// An ARC press can change the receiver level while stats are being collected
+// or cached. Keep the shared snapshot and LG's own volume counter untouched.
+function withSoundSystemLevel(stats) {
+  if (!stats.ok) return stats;
+  var level = soundSystemLevelFn();
+  if (level === -1) return stats;
+  var copy = {};
+  for (var k in stats) copy[k] = stats[k];
+  copy.sound_system_volume = level;
+  // A Sonos set over the network has a mute of its own, which the dashboards' button sets.
+  var direct = directVolumeFn();
+  if (direct && direct.level !== null) copy.muted = direct.muted;
+  return copy;
+}
+
 function answerStatsWaiters(result) {
+  result = withSoundSystemLevel(result);
   var waiters = statsWaiters;
   statsWaiters = [];
   for (var w = 0; w < waiters.length; w++) {
@@ -1957,7 +2212,7 @@ function answerStatsWaiters(result) {
 function collectStats(cb) {
   var now = Date.now();
   if (lastStats && now >= lastStatsTime && now - lastStatsTime < 1500) {
-    return cb(lastStats);
+    return cb(withSoundSystemLevel(lastStats));
   }
 
   statsWaiters.push(cb);
@@ -2174,7 +2429,8 @@ function probeLightSensor(out, next) {
     return next();
   }
   lastLightSensorProbe = Date.now();
-  lunaCachedFn('com.webos.service.tv.display/getLightSensorData', {}, 30000, function (ls) {
+  lunaCachedFn('com.webos.service.tv.display/getLightSensorData', {}, lightAskAgain ? 0 : 30000, function (ls) {
+    lightAskAgain = false;
     if (!ls || ls.returnValue === false) {
       lightSensorFailures++;
     } else {
@@ -2187,7 +2443,7 @@ function probeLightSensor(out, next) {
       }
     }
     out.lightSensor = (lux === null) ? null : { lux: lux };
-    if (out.lightSensor) hasLightSensor = true;
+    if (out.lightSensor) noteLightSensorSeen();
     out.backlight = (ls && typeof ls.backlightValue === 'number') ? ls.backlightValue : null;
     next();
   });
@@ -2196,12 +2452,16 @@ function probeLightSensor(out, next) {
 // One call at a time so background stats leave luna.js's second PARALLEL slot
 // free for control commands and never overlap /bin/df with luna-send.
 function readSystemAndDisplayStats(out, done) {
-  // The whole category, for the sleep timer and LG's On and Off Timers.
+  // The whole category, for LG's On and Off Timers and the sleep timer fallback.
   lunaCachedFn('com.webos.service.settings/getSystemSettings',
        { category: 'time' }, 30000, function (tm) {
-    out.sleepTimer = (tm && tm.settings && tm.settings.sleepTimer) || 'off';
+    var fallbackSleep = (tm && tm.settings && tm.settings.sleepTimer) || 'off';
     out.powerTimers = timers.fromSettings(tm && tm.returnValue !== false ? tm.settings : null);
     if (tm && tm.returnValue !== false) powerTimersSeen = out.powerTimers || {};
+
+    lunaCachedFn(timers.SLEEP_REMAIN, {}, 15000, function (sr) {
+      var remain = timers.sleepFromRemain(sr);
+      out.sleepTimer = remain !== null ? remain : fallbackSleep;
 
     lunaCachedFn('com.webos.service.settings/getSystemSettings',
          { category: 'option', keys: ['standByLight', 'logoLight', 'powerOnLight', 'quickStartMode'] }, 60000, function (op) {
@@ -2214,6 +2474,12 @@ function readSystemAndDisplayStats(out, done) {
       };
       if (os.quickStartMode !== undefined) {
         out.quickBoot = os.quickStartMode === 'on';
+      }
+      // Stopping LG's Bluetooth services while off is for Quick Start+'s suspend (#1995).
+      if (btStandbyModule && btStandbyModule.offered() && out.quickBoot) out.btStandby = btStandbyModule.enabled();
+      if (usbPowerModule && usbPowerModule.offered()) {
+        out.usbPower = usbPowerModule.mode();
+        out.usbPowered = usbPowerModule.powered();
       }
       var gpuHz = gpuClockHz();
       out.gpuMhz = gpuClockMhz(gpuHz);
@@ -2248,6 +2514,7 @@ function readSystemAndDisplayStats(out, done) {
           });
         });
       });
+    });
     });
   });
 }
@@ -2291,19 +2558,54 @@ function readAlwaysOnAndDisplayStats(out, done) {
           out.homeAutoLaunch = !!(homeModule && homeModule.autoLaunchHeld()) || hal === 'on' || hal === true;
         }
 
-        lunaCachedFn('com.palm.connectionmanager/getStatus', {}, 60000, function (cm) {
+        connectionStatus(function (cm) {
           var w = cm && cm.wifi;
           out.ssid = (w && w.ssid) ? w.ssid : null;
 
           lunaCachedFn('com.webos.service.tv.display/getDimmingStatus', {}, 15000, function (dim) {
             out.dimming = (dim && dim.status) || null;
-            done();
+            wifiPercent(out, done);
           });
         });
       });
     });
   });
 }
+
+/*
+ * The TV's network connection. webOS 2 (a 55EG910V, 2.2.3) names the method
+ * getstatus, in lower case, and answers getStatus with "Unknown method".
+ */
+var connectionMethod = 'getStatus';
+function connectionStatus(cb) {
+  lunaCachedFn('com.palm.connectionmanager/' + connectionMethod, {}, 60000, function (cm) {
+    if (connectionMethod === 'getStatus' && cm && cm.returnValue === false && /unknown method/i.test(String(cm.errorText || ''))) {
+      connectionMethod = 'getstatus';
+      return connectionStatus(cb);
+    }
+    cb(cm);
+  });
+}
+
+/*
+ * webOS 2's Wi-Fi driver leaves /proc/net/wireless at zero (a 55EG910V, 2.2.3),
+ * and com.palm.wifi, whose method is getstatus there too, has the signal as a
+ * percentage. Later TVs have it in dBm and are not asked.
+ */
+function wifiPercent(out, cb) {
+  if (out.wifi || !out.ssid || connectionMethod !== 'getstatus') return cb();
+  lunaCachedFn('com.palm.wifi/getstatus', {}, 15000, function (r) {
+    var level = r && r.returnValue !== false && r.networkInfo && r.networkInfo.signalLevel;
+    if (typeof level === 'number' && level > 0 && level <= 100) out.wifiPercent = level;
+    cb();
+  });
+}
+
+// A sound system's own level over ARC, where Show the sound system's volume
+// follows it (lib/speakerbar.js); null while not known, -1 where none is followed.
+var soundSystemLevelFn = function () { return -1; };
+/** @type {function(): ({level: number | null, muted: boolean} | null)} */
+var directVolumeFn = function () { return null; };
 
 function readSoundAndMediaStats(out, done) {
   lunaCachedFn('com.webos.audio/getSoundOut', {}, 10000, function (sound) {
@@ -2351,8 +2653,20 @@ function readSoundAndMediaStats(out, done) {
             }
             soundFormatSupported = true;
             var prop = Array.isArray(ap.audioInputProperty) ? ap.audioInputProperty[0] : null;
-            if (!prop || !prop.codec) { lastSoundInput = null; return; }
-            var input = { codec: names.audioCodec(prop.codec).display, codec_raw: String(prop.codec) };
+            var codec = prop ? names.audioCodec(prop.codec) : null;
+            if (!codec) {
+              // Only inspect /proc/aaudio when audiod reports an active pipeline
+              // with an unreported codec (e.g. "(null)"), not when idle or "none".
+              var rawLower = prop && typeof prop.codec === 'string' ? prop.codec.trim().toLowerCase() : '';
+              var aa = rawLower && rawLower !== 'none' ? audio.aaudioDecoderInput(false) : null;
+              lastSoundInput = aa ? { codec: aa.input.codec, codec_raw: aa.codecRaw } : null;
+              return;
+            }
+            if (audio.appSendsMat(ap)) {
+              lastSoundInput = { codec: names.audioCodec('mat').display, codec_raw: 'mat' };
+              return;
+            }
+            var input = { codec: codec.display, codec_raw: String(prop.codec) };
             var immersive = names.audioImmersive(prop.immersive);
             if (immersive) {
               input.immersive = immersive.display;
@@ -2423,6 +2737,9 @@ function applyForegroundApp(out, app, receiverMap, hdmiStatus) {
     out.signal_timing = null;
     out.hdmi_diag = null;
   }
+  // Nothing is on the screen to refresh while it is off, though the TV counts on.
+  var lit = !!out.powerState && out.powerState.systemOn !== false && out.powerState.screenOn !== false;
+  out.screen_refresh_hz = lit ? evenRate.rate() : null;
   return inputShown;
 }
 
@@ -2430,6 +2747,10 @@ function readForegroundAndPictureStats(out, receiverMap, hdmiStatus, done) {
   lunaCachedFn('com.webos.applicationManager/getForegroundAppInfo', {}, 4000, function (app) {
     var inputShown = applyForegroundApp(out, app, receiverMap, hdmiStatus);
     sourceFrameRate(app, inputShown, function (fr) {
+      // With VRR off it is the signal's own rate. LG gives the mode's, which
+      // is not the rate sent under QMS (measuredRate).
+      if (fr && fr.hz > 0 && (fr.vrr_type || 'off') === 'off' && out.signal_timing && out.signal_timing.refresh_hz &&
+          !(out.hdmi_diag && out.hdmi_diag.vrr)) fr.hz = out.signal_timing.refresh_hz;
       out.source_frame_rate = fr;
       lunaCachedFn('com.webos.service.videooutput/getStatus', {}, 4000, function (vo) {
         out.signal_format = signalFormat(vo);
@@ -2475,6 +2796,7 @@ function readForegroundAndPictureStats(out, receiverMap, hdmiStatus, done) {
 }
 
 function finishStats(out, pic, flushStats) {
+  if (out.lightSensor && !lightIsLive(pic && pic.settings && pic.settings.energySaving, out.lightSensor.lux)) out.lightSensor = null;
   refreshInstalledApps(function (apps) {
     out.apps = apps || [];
     out.privacy = {
@@ -2487,7 +2809,8 @@ function finishStats(out, pic, flushStats) {
       out.capabilities = {
         oled: false,
         thermal: THERMAL_PRESENT,
-        emmcWear: EMMC_WEAR_PRESENT
+        emmcWear: EMMC_WEAR_PRESENT,
+        signalInfo: signalInfoSupported()
       };
       out.oled = null;
       return flushStats(out);
@@ -2496,7 +2819,8 @@ function finishStats(out, pic, flushStats) {
       out.capabilities = {
         oled: oledPanel,
         thermal: THERMAL_PRESENT,
-        emmcWear: EMMC_WEAR_PRESENT
+        emmcWear: EMMC_WEAR_PRESENT,
+        signalInfo: signalInfoSupported()
       };
       if (!oledPanel) {
         out.oled = null;
@@ -2587,12 +2911,20 @@ function getCapabilities(extra) {
     hasGpuClock: gpuClockMhz() !== null,
     isOled: !!extra.isOled,
     hasRemoteButtons: !!extra.hasRemoteButtons,
+    hasMappedRemoteButtons: !!extra.hasMappedRemoteButtons,
     watchHistory: !!extra.watchHistory,
     hasSoundFormat: soundFormatSupported === true,
     hasGsrStressCount: (oledModule && typeof oledModule.hasGsrStressCount === 'function')
       ? oledModule.hasGsrStressCount() : null,
     userEntities: extra.userEntities || {}
   };
+}
+
+// An HDMI input's name, with its port where the name is not just that: "PC (HDMI2)". Null for anything else.
+function inputTitle(key) {
+  var name = /^hdmi\d$/.test(key) ? inputNameMap[key] : null;
+  if (!name) return null;
+  return name.replace(/\s/g, '').toLowerCase() === key ? name : names.inputTitle(key, name);
 }
 
 // An app's title, by its full id, once the installed apps have been read.
@@ -2620,6 +2952,7 @@ function getCapabilitySignature() {
   var cap = [];
   for (var hs in hdmiSeen) cap.push(hs);
   if (hasMediaState) cap.push('play_state');
+  if (hasLightSensor) cap.push('light_sensor');
   if (powerTimersSeen) {
     cap.push('timers_read');
     if (powerTimersSeen.on) cap.push('on_timer');
@@ -2640,6 +2973,8 @@ module.exports = {
   init: init,
   meminfo: meminfo,
   emmcInfo: emmcInfo,
+  emmcFromCard: emmcFromCard,
+  emmcFromRegisters: emmcFromRegisters,
   onlineCpus: onlineCpus,
   presentCpus: presentCpus,
   socTemp: socTemp,
@@ -2663,6 +2998,7 @@ module.exports = {
   parseRemoteInfo: parseRemoteInfo,
   getActiveHdmiDiagnostics: getActiveHdmiDiagnostics,
   getHdmiSignal: getHdmiSignal,
+  measuredRate: measuredRate,
   hdmiReceiverMap: hdmiReceiverMap,
   hdmiLinks: hdmiLinks,
   hdmiSources: hdmiSources,
@@ -2671,8 +3007,10 @@ module.exports = {
   getPictureEngineInfo: getPictureEngineInfo,
   signalFormat: signalFormat,
   formatSoundOutput: formatSoundOutput,
+  masterVolume: masterVolume,
   offeredSoundOutputs: offeredSoundOutputs,
   getSoundOutputs: getSoundOutputs,
+  readSoundOutputs: soundOutputs,
   hasSoundFormat: hasSoundFormat,
   volumeControl: volumeControl,
   routedVolumeControl: routedVolumeControl,
@@ -2685,6 +3023,7 @@ module.exports = {
   refreshInstalledApps: refreshInstalledApps,
   getInstalledApps: getInstalledApps,
   appTitle: appTitle,
+  inputTitle: inputTitle,
   getPictureModes: getPictureModes,
   getCapabilitySignature: getCapabilitySignature,
   loadHdmiSeen: loadHdmiSeen,
@@ -2698,8 +3037,10 @@ module.exports = {
   collectProcesses: collectProcesses,
   parseProcesses: parseProcesses,
   cpuProcessRows: cpuProcessRows,
+  labelProcesses: labelProcesses,
   collectCpuProcesses: collectCpuProcesses,
   detectWebosVersion: detectWebosVersion,
+  isWebosLite: isWebosLite,
   detectHardwareInfo: detectHardwareInfo,
   detectDeviceInfo: detectDeviceInfo,
   detectFrontLights: detectFrontLights,

@@ -3,6 +3,7 @@
   "version": "1.2.0",
   "name": {
     "en": "Home Assistant: Ambient",
+    "cs": "Home Assistant: Ambient",
     "ar": "Home Assistant: محيطي",
     "es": "Home Assistant: Ambiente",
     "de": "Home Assistant: Ambiente",
@@ -10,15 +11,20 @@
     "fr": "Home Assistant : Ambiance",
     "hu": "Home Assistant: Környezet",
     "it": "Home Assistant: Ambiente",
+    "lt": "Home Assistant: Aplinka",
     "pl": "Home Assistant: Otoczenie",
     "pt": "Home Assistant: Ambiente",
     "pt-br": "Home Assistant: Ambiente",
     "ru": "Home Assistant: Окружение",
+    "sr": "Home Assistant: Ambijent",
     "sv": "Home Assistant: Omgivning",
-    "vi": "Home Assistant: Không gian"
+    "tr": "Home Assistant: Ortam",
+    "vi": "Home Assistant: Không gian",
+    "nl": "Home Assistant: Sfeer"
   },
   "description": {
     "en": "Time, date and up to three live Home Assistant readings on black.",
+    "cs": "Čas, datum a až tři aktuální hodnoty z Home Assistantu na černém pozadí.",
     "ar": "الوقت والتاريخ وحتى ثلاث قراءات مباشرة من Home Assistant على خلفية سوداء.",
     "es": "Hora, fecha y hasta tres lecturas de Home Assistant en vivo sobre negro.",
     "de": "Uhrzeit, Datum und bis zu drei Live-Werte aus Home Assistant auf Schwarz.",
@@ -26,12 +32,16 @@
     "fr": "Heure, date et jusqu'à trois valeurs Home Assistant en direct sur fond noir.",
     "hu": "Idő, dátum és legfeljebb három élő Home Assistant érték fekete háttéren.",
     "it": "Ora, data e fino a tre letture di Home Assistant in tempo reale su nero.",
+    "lt": "Laikas, data ir iki trijų tiesioginių Home Assistant rodmenų juodame fone.",
     "pl": "Czas, data i do trzech odczytów Home Assistant na żywo na czarnym tle.",
     "pt": "Hora, data e até três leituras do Home Assistant em direto sobre preto.",
     "pt-br": "Hora, data e até três leituras do Home Assistant em tempo real sobre preto.",
     "ru": "Время, дата и до трёх показаний Home Assistant в реальном времени на чёрном фоне.",
+    "sr": "Vreme, datum i do tri očitavanja uživo iz Home Assistant-a na crnoj pozadini.",
     "sv": "Tid, datum och upp till tre direktvärden från Home Assistant på svart.",
-    "vi": "Thời gian, ngày và tối đa ba chỉ số Home Assistant trực tiếp trên nền đen."
+    "tr": "Siyah üzerinde saat, tarih ve en fazla üç canlı Home Assistant değeri.",
+    "vi": "Thời gian, ngày và tối đa ba chỉ số Home Assistant trực tiếp trên nền đen.",
+    "nl": "Tijd, datum en maximaal drie live-metingen van Home Assistant op zwart."
   },
   "license": "MIT",
   "uses": [
@@ -44,6 +54,7 @@
   "choices": {
     "label": {
       "en": "Readings",
+      "cs": "Hodnoty",
       "ar": "القراءات",
       "es": "Lecturas",
       "de": "Messwerte",
@@ -51,12 +62,16 @@
       "fr": "Relevés",
       "hu": "Értékek",
       "it": "Letture",
+      "lt": "Rodmenys",
       "pl": "Odczyty",
       "pt": "Leituras",
       "pt-br": "Leituras",
       "ru": "Показания",
+      "sr": "Očitavanja",
       "sv": "Mätvärden",
-      "vi": "Chỉ số"
+      "tr": "Değerler",
+      "vi": "Chỉ số",
+      "nl": "Metingen"
     },
     "default": "labels",
     "options": [
@@ -64,6 +79,7 @@
         "id": "labels",
         "name": {
           "en": "Names and values",
+          "cs": "Názvy a hodnoty",
           "ar": "الأسماء والقيم",
           "es": "Nombres y valores",
           "de": "Namen und Werte",
@@ -71,12 +87,16 @@
           "fr": "Noms et valeurs",
           "hu": "Nevek és értékek",
           "it": "Nomi e valori",
+          "lt": "Pavadinimai ir reikšmės",
           "pl": "Nazwy i wartości",
           "pt": "Nomes e valores",
           "pt-br": "Nomes e valores",
           "ru": "Названия и значения",
+          "sr": "Nazivi i vrednosti",
           "sv": "Namn och värden",
-          "vi": "Tên và giá trị"
+          "tr": "Adlar ve değerler",
+          "vi": "Tên và giá trị",
+          "nl": "Namen en waarden"
         },
         "value": "true"
       },
@@ -84,6 +104,7 @@
         "id": "values",
         "name": {
           "en": "Values only",
+          "cs": "Jen hodnoty",
           "ar": "القيم فقط",
           "es": "Solo valores",
           "de": "Nur Werte",
@@ -91,12 +112,16 @@
           "fr": "Valeurs seules",
           "hu": "Csak az értékek",
           "it": "Solo valori",
+          "lt": "Tik reikšmės",
           "pl": "Tylko wartości",
           "pt": "Apenas valores",
           "pt-br": "Apenas valores",
           "ru": "Только значения",
+          "sr": "Samo vrednosti",
           "sv": "Bara värden",
-          "vi": "Chỉ giá trị"
+          "tr": "Yalnızca değerler",
+          "vi": "Chỉ giá trị",
+          "nl": "Alleen waarden"
         },
         "value": "false"
       }

@@ -1,0 +1,123 @@
+/*
+ * The entity card of a Home Assistant tile (ha-card.js), on Glasshouse Home
+ * and the Home Assistant bar: the panel, buttons and focus of Glasshouse
+ * Settings (settingsbar.html) and of TV & Radio's menus (home-iptv.css), and
+ * like them it follows the Appearance tab's Colour and Transparency. The
+ * colour of its icon, slider and day is the entity's own (ha-card.js haAccent).
+ * No text is under 20px, read from across a room.
+ */
+#haCard{position:absolute;left:50%;top:50%;width:860px;box-sizing:border-box;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%);
+  padding:32px 34px;border-radius:36px;color:#fff;display:none;z-index:5;
+  background:-webkit-linear-gradient(290deg,rgba(48,50,54,.97),rgba(17,18,20,.96) 58%,rgba(24,25,27,.97));
+  background:linear-gradient(160deg,rgba(48,50,54,.97),rgba(17,18,20,.96) 58%,rgba(24,25,27,.97));
+  box-shadow:inset 0 0 0 2px rgba(255,255,255,.22),0 24px 60px rgba(0,0,0,.55)}
+.blue-grey #haCard{background:-webkit-linear-gradient(290deg,rgba(42,53,64,.97),rgba(12,18,27,.96) 58%,rgba(24,31,41,.97));
+  background:linear-gradient(160deg,rgba(42,53,64,.97),rgba(12,18,27,.96) 58%,rgba(24,31,41,.97))}
+/* Transparency: see-through on Glasshouse Home, transparent on the bar. */
+.see-through #haCard,.transparent #haCard{background:rgba(17,18,20,.72)}
+.blue-grey.see-through #haCard,.blue-grey.transparent #haCard{background:rgba(12,18,27,.72)}
+#haCard.open{display:block}
+/* Two columns of choices beside each other. */
+#haCard.wide{width:1320px}
+/* A reading in numbers is all graph (ha-card.js HA_GRAPH_TALL). */
+#haCard.hc-tall{width:1140px}
+#haCard.err{box-shadow:inset 0 0 0 2px rgba(224,90,90,.6),0 24px 60px rgba(0,0,0,.55)}
+#haCard button{font-family:inherit;color:inherit}
+/* What it is and what it is doing, with its switch or its reading at the right. */
+.hc-head{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;padding:0 4px 22px;margin-bottom:24px;border-bottom:1px solid rgba(255,255,255,.1)}
+.hc-head:last-child{padding-bottom:0;margin-bottom:0;border-bottom:0}
+.hc-ico{width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,.08);color:#dae2ee;-webkit-flex-shrink:0;flex-shrink:0;margin-right:18px;
+  display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}
+.hc-ico svg{width:32px;height:32px;display:block}
+.hc-title{-webkit-flex:1;flex:1;min-width:0;margin-right:24px}
+.hl-name{font-size:32px;font-weight:600;letter-spacing:-.01em;line-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hc-sub{font-size:22px;line-height:28px;color:#b7c3d3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hc-val{font-size:40px;font-weight:600;white-space:nowrap}
+/* The dot between two parts, "On · 52%", with room either side. */
+.hc-sep{display:inline-block;margin:0 .35em;opacity:.7}
+.hc-switch{position:relative;width:92px;height:52px;padding:0;border:0;border-radius:26px;background:rgba(255,255,255,.18);cursor:pointer;-webkit-flex-shrink:0;flex-shrink:0}
+.hc-switch i{position:absolute;left:5px;top:5px;width:42px;height:42px;border-radius:50%;background:#fff}
+.hc-switch.on{background:#4ae37b}
+.hc-switch.on i{left:45px}
+/* How far it is, across the top, over one or two columns of choices. */
+.hc-rows{margin-bottom:26px}
+.hc-top+.hc-cols{margin-top:24px}
+.hc-cols{display:-webkit-flex;display:flex}
+.hc-col{-webkit-flex:1 1 0px;flex:1 1 0px;min-width:0}
+.hc-col+.hc-col{margin-left:36px}
+.hl-sec{margin-bottom:24px}
+.hl-sec:last-child{margin-bottom:0}
+.hc-slhead{display:-webkit-flex;display:flex;-webkit-justify-content:space-between;justify-content:space-between;-webkit-align-items:baseline;align-items:baseline;margin-bottom:12px;padding:0 2px}
+.hl-lbl,.hc-note{font-size:21px;line-height:28px;color:#b7c3d3;white-space:nowrap}
+.hc-sval{font-size:22px;font-weight:600;line-height:28px}
+/* Choices: a line of them, filled where they are few, or a grid of swatches. */
+.hl-row{display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin:0 -12px -12px 0}
+#haCard .hl-row>*{margin:0 12px 12px 0}
+#haCard .hl-row>.hl-br{width:100%;height:0;margin:0}
+.hl-row.fill>*{-webkit-flex-grow:1;flex-grow:1}
+.hl-chip{box-sizing:border-box;height:60px;padding:0 22px;border:2px solid rgba(255,255,255,.08);border-radius:22px;background:#232528;
+  font-size:23px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;-webkit-flex-shrink:0;flex-shrink:0;
+  display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}
+.blue-grey .hl-chip{background:#252e39}
+.hl-chip svg{width:28px;height:28px;margin-right:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.hl-chip.hc-step{font-size:30px}
+.hl-chip.active{border-color:rgba(255,255,255,.85)}
+#haCard .hl-chip.focus{background:#fafbfd;border-color:#fff;color:#101820}
+.hl-swatch{box-sizing:border-box;height:66px;padding:0;border:0;border-radius:22px;font-size:21px;font-weight:600;cursor:pointer}
+#haCard .hl-swatch{color:#141310}
+/* So many to a line. */
+.per1{width:calc(100% - 12px)}
+.per2{width:calc(50% - 12px)}
+.per3{width:calc(33.33% - 12px)}
+.per4{width:calc(25% - 12px)}
+.per5{width:calc(20% - 12px)}
+.per6{width:calc(16.66% - 12px)}
+/* The one chosen has a thin ring, the one in focus a thick one. */
+.hl-swatch.active{box-shadow:0 0 0 3px #17181a,0 0 0 5px rgba(255,255,255,.7)}
+.hl-swatch.focus,.hc-switch.focus{box-shadow:0 0 0 4px #17181a,0 0 0 8px #fff}
+/* A climate device's target, between - and +. */
+.hc-stepper{box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;padding:10px;border-radius:28px;border:2px solid rgba(255,255,255,.08);background:rgba(255,255,255,.04);cursor:pointer}
+.hc-stepper .hc-step{width:96px;height:68px}
+.hc-stval{-webkit-flex:1;flex:1;text-align:center;font-size:20px;line-height:24px;color:#b7c3d3}
+.hc-stval b{display:block;font-size:42px;font-weight:600;line-height:46px;color:#fff}
+.hc-stepper.focus{background:#fafbfd;border-color:#fff}
+.hc-stepper.focus .hc-stval{color:#4f6071}
+.hc-stepper.focus .hc-stval b{color:#101820}
+.hc-slider{position:relative;height:36px;margin:0 2px;cursor:pointer}
+.hc-track{position:absolute;left:0;right:0;top:10px;height:16px;border-radius:8px;background:rgba(255,255,255,.16);overflow:hidden}
+.hc-track i{display:block;height:100%}
+.hc-knob{position:absolute;top:1px;width:34px;height:34px;margin-left:-17px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px #17181a}
+.hc-slider.focus .hc-track{box-shadow:0 0 0 4px #17181a,0 0 0 7px #fff}
+.hc-slider.focus .hc-knob{-webkit-transform:scale(1.2);transform:scale(1.2)}
+/* The hours behind it. */
+.hc-full .hc-graph{display:none}
+.hc-rows+.hc-graph{border-top:1px solid rgba(255,255,255,.1);padding-top:20px}
+/* Larger to click than it looks, with the heading laid out as without it. */
+.hc-range{cursor:pointer;padding:14px 16px;margin:0 -16px}
+.hc-range:hover{color:#fff}
+.hc-plot{position:relative;height:92px;overflow:hidden}
+.hc-plot.bands{height:16px;border-radius:8px;background:rgba(255,255,255,.05)}
+#haCard.hc-tall .hc-plot:not(.bands),#haCard.hc-tall .hc-none{height:260px}
+.hc-plot svg{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.hc-line{fill:none;stroke-width:3;stroke-linejoin:round}
+.hc-area{fill-opacity:.16;stroke:none}
+/* A climate device's setting: dashed, the reading solid. */
+.hc-target{fill:none;stroke:#fff;stroke-opacity:.7;stroke-width:2;stroke-dasharray:7 6}
+.hc-target.hi{stroke-dasharray:2 5}
+.hc-dot{position:absolute;right:4px;width:12px;height:12px;margin-top:-6px;border-radius:50%;box-shadow:0 0 0 3px #17181a}
+.hc-dot.tgt{background:#fff}
+.hc-off{fill:rgba(255,255,255,.12)}
+.hc-gone{fill:none}
+.hc-none{height:16px;font-size:20px;color:#8f9bab;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}
+/* As high as the line it waits for, where a reading's day is a line. */
+#haCard.dom-climate .hc-none{height:92px}
+.hc-axis{display:-webkit-flex;display:flex;-webkit-justify-content:space-between;justify-content:space-between;font-size:20px;line-height:26px;color:#8f9bab;margin-top:10px}
+.hl-hint{margin-top:18px;font-size:20px;line-height:26px;color:#8f9bab}
+/* The Appearance tab's Black: only the words, and an outline in focus. */
+.tone-black #haCard#haCard{background:#000}
+.tone-black #haCard .hl-chip,.tone-black #haCard .hc-stepper{background:none;border-color:transparent}
+.tone-black #haCard .hc-ico{background:none}
+.tone-black #haCard .hl-chip.active{border-color:rgba(255,255,255,.4)}
+.tone-black #haCard .hl-chip.focus,.tone-black #haCard .hc-stepper.focus{background:none;color:#fff;border-color:#ece7df}
+.tone-black #haCard .hc-stepper.focus .hc-stval{color:#b7c3d3}
+.tone-black #haCard .hc-stepper.focus .hc-stval b{color:#fff}

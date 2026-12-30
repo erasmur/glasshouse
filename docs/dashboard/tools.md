@@ -1,34 +1,70 @@
-# System tools & logs
+# Tools
 
-The **Tools** tab, `/?tab=tools`, provides a live system log inspection terminal for power users and developers to inspect system activity, service telemetry, and hardware diagnostics directly from the browser without requiring SSH.
+Take screenshots of the TV, and read its logs when something goes wrong.
 
-Under its title, the tab says whether these logs are also sent to a log server on the network; [Log forwarding](../syslog.md) explains how to set that up.
+## Screenshots
 
-### Log sources
+Save a picture of the TV's screen with a button on the remote.
 
-* **System (`/var/log/messages`)**: webOS system daemon logs written by PmLogDaemon, tracking system services (e.g. `sam`, `audiooutputd`, `pqcontroller`, `fancontroller`).
-* **Glasshouse (`/var/lib/tvweb/tvweb.log`)**: Output from the Glasshouse server, stamped with the TV's uptime so it interleaves with the other sources, and tagged `[INFO]`, `[WARN]`, `[ERR]` or `[DBG]`. When the file has just been trimmed, the lines kept from before are shown with it. The file outlives a restart of the TV, and lines from an earlier boot come before this boot's. A crash is written as `fatal:` lines with the error, its stack and the memory in use.
-* **Kernel (`dmesg`)**: Linux kernel ring buffer, covering device drivers, thermal alerts, USB events, and network interfaces.
+1. Switch on **Take screenshots with a remote key**.
+2. On the [Remote tab](remote.md#remote-keys), set a button to **Screenshot**.
+3. Press it. Open **System → Screenshots** in the Glasshouse TV app to see the picture.
 
-### Inspection features
+To view and download screenshots on another device, choose **Request access on TV**. Check that the codes match, then use the remote to allow access for **1 hour** or **90 days**.
 
-* **Multi-source interleaving**: Merges lines from selected sources into a single unified timeline based on monotonic seconds since boot.
-* **Filtering & search**: Instant search with match highlighting, plus level filters (All, Errors, Warnings, Info), with the number of errors and warnings shown on their filters.
-* **Live view & pause**: The view follows new lines as they are written, fetching only what is new, and stops while the browser tab is hidden. It opens at the newest line; scrolling up holds it in place, and **Jump to latest** follows again.
-* **Inspector drawer**: Clicking any log line expands detailed metadata and renders pretty-printed, syntax-highlighted JSON for structured webOS event payloads.
-* **Export & copy**: The lines shown, after any filter, copied to the clipboard or saved as a timestamped `.txt` file for a bug report.
-* **Hide private details**: On by default, it takes passwords, tokens, serial numbers, postcodes and locations, Wi-Fi network names, and MAC and IP addresses out of what is copied or exported. The view itself always shows the full log. The logs can still name the apps in use, so it is worth reading them before posting.
+![Screenshots of Pelagia, Fireworks and Starfield in the Tools gallery](../screenshots/tools-gallery.jpg)
 
-### Log levels
+Click a picture to enlarge it. Use the arrows or the left and right keys to move between pictures. Press **Download** to save it.
 
-How much the Glasshouse server writes is set in `/var/lib/tvweb/config.json`:
+> [!NOTE]
+> Screenshots are deleted when the TV restarts, or when you switch this off. Download any you want to keep.
 
-```json
-"logging": { "level": "info" }
-```
+### Gallery locked on this device
 
-`info`, the default, writes the server's normal activity. `quiet` leaves that out and writes only warnings and errors. `debug` adds extra detail for troubleshooting: each call to the TV's services as it starts and ends, flushed to disk at once so the last lines survive a TV that restarts itself, and the timing of each remote key. The level is read when the server starts, so a change takes effect after `/var/lib/tvweb/tvwebctl restart` or a reboot of the TV.
+The lock only applies to this browser. Screenshots still save on the TV. A [dashboard token](../SECURITY.md#a-token) also unlocks the gallery and allows deletion with controls enabled.
 
-![Tools tab: source, level and line filters, search, Live switch, and the log](../screenshots/tools.png)
+To remove all browser approvals, open **System → Screenshots** in the Glasshouse TV app and press **OK** twice on **Revoke all browser access to screenshots**.
 
-*Live webOS system logs, Glasshouse daemon events, and kernel ring buffer diagnostics.*
+![Request access on TV in the locked gallery](../screenshots/tools-gallery-locked.png)
+
+![TV prompt showing the browser, matching code and both access periods](../screenshots/tools-screenshot-approval.png)
+
+??? note "Good to know"
+
+    * A screenshot shows whatever was on the TV, perhaps someone else's viewing.
+    * The oldest are removed once they take up 32 MiB. To change that, set `"screenshots": { "maxMiB": 64 }` in `/var/lib/tvweb/config.json` and restart Glasshouse.
+
+## System logs
+
+![System logs with counts for errors, warnings and information, filters and sample entries](../screenshots/tools.png)
+
+The logs of the TV (**System**), Glasshouse and the kernel, in one list. The counts cover the loaded lines before searching. Select a count to filter by level, or **All** to clear the filter. Click a line or press Enter on it to see the full entry.
+
+**Hide private details** is on to begin with. It takes out passwords, serial numbers, locations and network names, on the page and in anything you copy or export. Read a log before you post it, as it can still name the apps you use.
+
+### Report a problem
+
+![Debug logging with the countdown running and the Download diagnostics button](../screenshots/tools-debug.png)
+
+1. Switch on **Debug logging** for 30 or 120 minutes. The timer shows how long is left.
+2. Make the problem happen.
+3. Press **Download diagnostics** while it is happening.
+4. Attach the file to your [report](https://github.com/rorygallagher2024/glasshouse/issues).
+
+The file has Glasshouse's log, and the apps using the most processor and memory. Private details are always hidden in it.
+
+??? note "Change how much is logged"
+
+    Set the level in `/var/lib/tvweb/config.json`, then restart Glasshouse:
+
+    ```json
+    "logging": { "level": "info" }
+    ```
+
+    | Level | What is written |
+    | :-- | :-- |
+    | `quiet` | Warnings and errors only |
+    | `info` | Normal activity. This is the default. |
+    | `debug` | Extra detail, including every call to the TV and each remote key |
+
+    To send the logs to another computer, see [Log forwarding](../syslog.md).

@@ -145,7 +145,9 @@ var free = 1024 * 1024 * 1024;
 home.init({ stateDir: dir, webosVersion: '9.2.2', port: 8080 });
 var launcherOpts = { stateDir: dir, version: '1.2.3', df: function (target, cb) { cb(free); } };
 launcher.init(launcherOpts);
-routes.init({ config: { allowControl: true }, home: home, homeLauncher: launcher,
+var cfg = { allowControl: true, apps: { sideload: true } };
+routes.init({ config: cfg, home: home, homeLauncher: launcher,
+  clock: { hour12: function () { return false; }, qtLocale: function () { return 'de_DE'; } },
   assetPath: function (rel) { var f = path.join(__dirname, '..', 'server', 'assets', rel); return fs.existsSync(f) ? f : null; } });
 var server = http.createServer(routes.handleRequest), port;
 
@@ -304,15 +306,19 @@ test('only a launcher kept can be chosen, and Home\'s page follows the choice', 
     get('/assets/home.html', function (c1, text, headers) {
       assert.strictEqual(c1, 302);
       assert.strictEqual(headers.location, '/home/launcher/');
-      request('POST', '/api/home/beat', buf('{}'), 'application/json', function (c2, beat) {
-        assert.strictEqual(JSON.parse(beat).launcher, launcher.revision());
-        assert.ok(/^custom-own-\d+$/.test(launcher.revision()));
-        post({ choose: false }, function (c3, r3) {
-          assert.strictEqual(r3.launchers.chosen, null);
-          assert.strictEqual(launcher.revision(), '');
-          get('/assets/home.html', function (c4) {
-            assert.notStrictEqual(c4, 302, 'Glasshouse Home again');
-            post({ choose: 'own' }, function () { done(); });
+      get('/assets/home.html?mode=iptv&t=1', function (cIptv) {
+        assert.strictEqual(cIptv, 200, 'the Glasshouse IPTV app keeps its page while a launcher is chosen');
+        request('POST', '/api/home/beat', buf('{}'), 'application/json', function (c2, beat) {
+          assert.strictEqual(JSON.parse(beat).launcher, launcher.revision());
+          assert.strictEqual(JSON.parse(beat).menuLocale, 'de_DE');
+          assert.ok(/^custom-own-\d+$/.test(launcher.revision()));
+          post({ choose: false }, function (c3, r3) {
+            assert.strictEqual(r3.launchers.chosen, null);
+            assert.strictEqual(launcher.revision(), '');
+            get('/assets/home.html', function (c4) {
+              assert.notStrictEqual(c4, 302, 'Glasshouse Home again');
+              post({ choose: 'own' }, function () { done(); });
+            });
           });
         });
       });
@@ -333,8 +339,17 @@ test('a web address replaces the owner\'s own upload, escaped in the frame, and 
       get('/home/launcher/', function (c2, page) {
         assert.strictEqual(c2, 200);
         assert.ok(page.indexOf('src="http://ha.local:8123/lovelace/tv?kiosk&amp;x=&quot;y&quot;" data-launcher') !== -1, page);
+        assert.ok(page.indexOf('sandbox="allow-scripts allow-same-origin allow-forms"') !== -1, 'web launcher frame is sandboxed');
+        assert.strictEqual(page.indexOf('allow-top-navigation'), -1, 'frame cannot navigate the outer Home page');
         assert.ok(page.indexOf('/assets/home-kit.js?v=1.2.3') !== -1, 'the kit, at this release\'s address');
-        done();
+        cfg.apps.sideload = false;
+        post({ address: 'http://blocked.example/' }, function (c3, r3) {
+          cfg.apps.sideload = true;
+          assert.strictEqual(c3, 403, 'setting a web address needs sideloading or the token');
+          assert.strictEqual(r3.ok, false);
+          assert.strictEqual(own().title, 'ha.local:8123');
+          done();
+        });
       });
     });
   });
@@ -407,12 +422,193 @@ test('the chosen launcher keeps values through Glasshouse.storage\'s routes, pas
   });
 });
 
+test('a launcher without a bundled wallpaper cannot accept a replacement', function (done) {
+  makeZip([
+    { name: 'index.html', body: '<title>Plain</title>' },
+    { name: 'launcher.json', body: '{"wallpaper":"missing.jpg"}' }
+  ], function (zip) {
+    upload('plain.zip', zip, function (code) {
+      assert.strictEqual(code, 200);
+      assert.ok(!own().wallpaper);
+      var rev = launcher.revision();
+      request('POST', '/api/home/launcher/wallpaper?revision=' + rev, buf('data'), 'image/jpeg', function (status) {
+        assert.strictEqual(status, 409);
+        assert.strictEqual(launcher.revision(), rev);
+        done();
+      });
+    });
+  });
+});
+
+test('only the chosen launcher can opt into an accent and keep it across updates', function (done) {
+  assert.ok(!own().accent);
+  var key = 'name="glasshouse-accent" content="';
+  makeZip([
+    { name: 'index.html', body: '<head><title>Accent</title></head>' },
+    { name: 'launcher.json', body: '{"accent":"#96ddff","wallpaper":"missing.jpg"}' }
+  ], function (zip) {
+    function update(code) {
+      assert.strictEqual(code, 200);
+      launcher.init(launcherOpts);
+      assert.strictEqual(own().accent.value, '#ffd18a');
+      assert.ok(launcher.resolve('index.html').body.indexOf(key + '#ffd18a"') >= 0);
+      post({ revision: launcher.revision(), accent: null }, function (status) {
+        assert.strictEqual(status, 200);
+        assert.strictEqual(own().accent.value, '#96ddff');
+        done();
+      });
+    }
+    upload('accent.zip', zip, function (code) {
+      assert.strictEqual(code, 200);
+      var rev = launcher.revision();
+      assert.strictEqual(own().accent.value, '#96ddff');
+      assert.ok(!own().wallpaper);
+      launcher.setAccent(rev, '#fff"><script>', function (r) { assert.ok(!r.ok); });
+      assert.strictEqual(launcher.revision(), rev);
+      post({ revision: rev, accent: '#ffd18a' }, function (status) {
+        assert.strictEqual(status, 200);
+        assert.notStrictEqual(launcher.revision(), rev);
+        launcher.setAccent(rev, null, function (r) { assert.strictEqual(r.status, 409); });
+        upload('accent.zip', zip, update);
+      });
+    });
+  });
+});
+
+test('a launcher declares settings that the dashboard saves into its store, checked, and kept across updates', function (done) {
+  var manifest = { settings: [
+    { key: 'helper', type: 'text', label: { en: 'Helper address', fr: 'Adresse' }, help: 'Your Pi helper', maxLength: 40, placeholder: 'http://...' },
+    { key: 'units', type: 'select', label: 'Units', options: [{ value: 'c', label: 'Celsius' }, { value: 'f', label: 'Fahrenheit' }], default: 'f' },
+    { key: 'clock24', type: 'toggle', label: '24-hour clock', default: true },
+    { key: 'rows', type: 'number', label: 'Rows', min: 1, max: 5, step: 1, default: 9 },
+    { key: 'rows', type: 'toggle', label: 'A second rows' },
+    { key: 'bad key', type: 'toggle', label: 'Bad key' },
+    { key: 'nolabel', type: 'toggle' },
+    { key: 'kind', type: 'colour', label: 'Unknown type' },
+    { key: 'empty', type: 'select', label: 'No options', options: [] }
+  ] };
+  function read(cb) { get('/api/home/store', function (code, text) { cb(JSON.parse(text)); }); }
+  function beat(cb) {
+    request('POST', '/api/home/beat', buf('{}'), 'application/json', function (code, text) { cb(JSON.parse(text)); });
+  }
+  makeZip([
+    { name: 'index.html', body: '<title>Settings</title>' },
+    { name: 'launcher.json', body: JSON.stringify(manifest) }
+  ], function (zip) {
+    upload('settings.zip', zip, function (code) {
+      assert.strictEqual(code, 200);
+      var st = own().settings;
+      assert.deepEqual(st.fields.map(function (f) { return f.key; }), ['helper', 'units', 'clock24', 'rows'], 'bad fields left out');
+      assert.deepEqual(st.fields[0].label, { en: 'Helper address', fr: 'Adresse' });
+      assert.deepEqual(st.fields[0].help, { en: 'Your Pi helper' });
+      assert.strictEqual(st.fields[0].value, '');
+      assert.strictEqual(st.fields[1].value, 'f');
+      assert.strictEqual(st.fields[3].default, 5, 'a default outside the range is brought inside it');
+      read(function (r0) {
+        assert.deepEqual(r0.values, { order: ['hdmi1', 'netflix'], helper: '', units: 'f', clock24: true, rows: 5 }, 'defaults before anything is saved, beside what the launcher kept');
+        beat(function (b0) {
+          var before = b0.launcherSettings;
+          assert.ok(before);
+          var pageRev = launcher.revision();
+          post({ revision: st.revision, settings: { helper: 'http://192.168.1.10:8099', rows: 2 } }, function (c1, r1) {
+            assert.strictEqual(c1, 200, JSON.stringify(r1));
+            assert.strictEqual(launcher.revision(), pageRev, 'the page is not reloaded for a setting');
+            post({ revision: st.revision, settings: { rows: 2.5 } }, function (c2, r2) {
+              assert.strictEqual(c2, 400);
+              assert.ok(/Rows/.test(r2.error), r2.error);
+              post({ revision: st.revision, settings: { units: 'k' } }, function (c3) {
+                assert.strictEqual(c3, 400);
+                post({ revision: st.revision, settings: { helper: new Array(42).join('x') } }, function (c4) {
+                  assert.strictEqual(c4, 400, 'held to maxLength');
+                  post({ revision: st.revision, settings: { other: 1 } }, function (c5, r5) {
+                    assert.ok(c5 === 400 && /Reload/.test(r5.error), 'a key it does not declare');
+                    post({ revision: 'old', settings: { rows: 3 } }, function (c6, r6) {
+                      assert.ok(c6 === 400 && /Reload/.test(r6.error), 'a form for another revision');
+                      beat(function (b1) {
+                        assert.notStrictEqual(b1.launcherSettings, before, 'the heartbeat says the settings changed');
+                        upload('settings.zip', zip, function (c7) {
+                          assert.strictEqual(c7, 200);
+                          var again = own().settings;
+                          assert.strictEqual(again.fields[0].value, 'http://192.168.1.10:8099', 'kept past a new upload');
+                          post({ revision: again.revision, settings: { rows: null } }, function (c8) {
+                            assert.strictEqual(c8, 200);
+                            read(function (r9) {
+                              assert.deepEqual(r9.values, { order: ['hdmi1', 'netflix'], helper: 'http://192.168.1.10:8099', units: 'f', clock24: true, rows: 5 }, 'null restores the default');
+                              done();
+                            });
+                          });
+                        });
+                      });
+                    });
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+});
+
+test('a launcher can offer its bundled wallpaper, keep a replacement across updates and restore the original', function (done) {
+  var jpeg = fs.readFileSync(path.join(__dirname, 'fixtures/home-wallpaper.jpg'));
+  var url = '/home/launcher/images/sky.jpg';
+  function sendPicture(rev, data, expected, next) {
+    request('POST', '/api/home/launcher/wallpaper?revision=' + encodeURIComponent(rev), data, 'image/jpeg', function (code, text) {
+      assert.strictEqual(code, expected, text);
+      next();
+    });
+  }
+  function uploadVersion(zip, cb) {
+    upload('wall.zip', zip, function (code) { assert.strictEqual(code, 200); cb(); });
+  }
+  assert.ok(!own().wallpaper);
+  var before = launcher.revision();
+  makeZip([
+    { name: 'index.html', body: '<title>Wallpaper</title>' },
+    { name: 'launcher.json', body: '{"wallpaper":"images/sky.jpg"}' },
+    { name: 'images/sky.jpg', body: 'original' }
+  ], function (zip) {
+    function verifyUpdate() {
+      launcher.init(launcherOpts);
+      assert.strictEqual(own().wallpaper.custom, true);
+      get(url, function (code, body) {
+        assert.strictEqual(code, 200);
+        assert.strictEqual(body, jpeg.toString('utf8'));
+        post({ restoreWallpaper: launcher.revision() }, function (c, result) {
+          assert.ok(result.ok);
+          assert.strictEqual(own().wallpaper.custom, false);
+          get(url, function (status, original) {
+            assert.strictEqual(original, 'original');
+            sendPicture(launcher.revision(), jpeg, 200, done);
+          });
+        });
+      });
+    }
+    uploadVersion(zip, function () {
+      var rev = launcher.revision();
+      assert.strictEqual(own().wallpaper.path, 'images/sky.jpg');
+      assert.strictEqual(own().wallpaper.custom, false);
+      sendPicture(before, jpeg, 409, function () {
+        sendPicture(rev, jpeg, 200, function () {
+          assert.notStrictEqual(launcher.revision(), rev);
+          sendPicture(launcher.revision(), buf('broken'), 400, function () {
+            uploadVersion(zip, verifyUpdate);
+          });
+        });
+      });
+    });
+  });
+});
+
 test('removing the chosen one gives Glasshouse Home its place', function (done) {
   post({ remove: 'own' }, function (code, r) {
     assert.strictEqual(code, 200);
     assert.strictEqual(r.launchers.chosen, null);
     assert.deepEqual(r.launchers.launchers.map(function (x) { return x.id; }), ['minimal'], 'Minimal stays');
     assert.ok(!fs.existsSync(path.join(dir, 'home-launcher', 'apps', 'own')));
+    assert.ok(!fs.existsSync(path.join(dir, 'home-launcher', 'state', 'own.jpg')));
     assert.ok(!fs.existsSync(path.join(dir, 'home-launcher', 'state', 'own.json')), 'what it saved goes with it');
     get('/home/launcher/', function (c2) {
       assert.strictEqual(c2, 404);

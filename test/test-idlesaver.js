@@ -31,10 +31,10 @@ function advance(ms) {
   due.forEach(function (t) { t.fn(); });
 }
 
-var calls, foreground, powerState, setReply, media, pendingMedia, deferMedia, pendingPolicy, video, homeVideo;
+var calls, foreground, powerState, setReply, media, pendingMedia, deferMedia, pendingPolicy, video, homeVideo, radio;
 function reset() {
   timers = []; marker = ''; deferMedia = false;
-  homeVideo = false;
+  homeVideo = false; radio = false;
   calls = []; foreground = 'com.webos.app.home'; powerState = 'Screen Saver';
   setReply = { returnValue: true }; media = { state: 'idle', fullScreen: false }; video = [];
 }
@@ -65,7 +65,7 @@ function start() {
   reset();
   var saver = load();
   saver.init({ luna: luna, mediaState: function (cb) { if (deferMedia) pendingMedia = cb; else cb(media); },
-    homeVideoBackground: function () { return homeVideo; } });
+    homeVideoBackground: function () { return homeVideo; }, radio: function () { return radio; } });
   return saver;
 }
 
@@ -125,6 +125,24 @@ advance(130000);
 refusal(saver);
 assert.strictEqual(policies().length, 5);
 
+// Asked again once panel care's own 30-minute hold has passed, the app still in front.
+saver = start();
+powerState = 'Active';
+refusal(saver);
+advance(1500);
+assert.strictEqual(policies().length, 2);
+advance(29 * 60000);
+refusal(saver);
+assert.strictEqual(policies().length, 2);
+advance(60000);
+refusal(saver);
+assert.strictEqual(policies().length, 3);
+assert.strictEqual(requests(), 2);
+advance(1500);
+assert.strictEqual(policies().length, 4);
+refusal(saver);
+assert.strictEqual(policies().length, 4);
+
 // The dashboard's own lift does not count as the app refusing.
 saver = start();
 powerState = 'Active';
@@ -151,6 +169,15 @@ media = { state: 'playing', fullScreen: true };
 refusal(saver);
 assert.strictEqual(policies().length, 1);
 assert.strictEqual(requests(), 1);
+
+// Radio reads as playing too: left alone, unless the owner lets the screen saver come over it.
+[false, true].forEach(function (allowed) {
+  saver = start();
+  radio = allowed;
+  media = { state: 'playing', fullScreen: true };
+  refusal(saver);
+  assert.strictEqual(requests(), allowed ? 1 : 0);
+});
 
 // An app's non-preview video on the main screen while the media service reads
 // idle, as for a player it does not list: left alone. Paused (reported),

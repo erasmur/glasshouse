@@ -118,6 +118,55 @@ console.log('Running test-updater.js ...');
   console.log('  \u2713 installUpdate and rollbackUpdate refuse while an app install runs');
 })();
 
+// The release is unpacked from memory, its server folder only (#2249).
+(function testUntarServerOnly() {
+  var fs = require('fs'), os = require('os');
+  function header(name, size, type) {
+    var h = new Buffer(512); h.fill(0);
+    h.write(name, 0, 'utf8');
+    h.write(type === '5' ? '0000755\0' : '0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+    h.write(('00000000000' + size.toString(8)).slice(-11) + '\0', 124);
+    h.write('00000000000\0', 136);
+    h.write('        ', 148);
+    h.write(type, 156);
+    h.write('ustar\0' + '00', 257);
+    var sum = 0;
+    for (var i = 0; i < 512; i++) sum += h[i];
+    h.write(('000000' + sum.toString(8)).slice(-6) + '\0 ', 148);
+    return h;
+  }
+  function entry(name, body, type) {
+    var data = new Buffer(body || '');
+    var pad = new Buffer((512 - data.length % 512) % 512); pad.fill(0);
+    return [header(name, data.length, type || '0'), data, pad];
+  }
+  var parts = [].concat(
+    entry('pax_global_header', '52 comment=0123456789abcdef0123456789abcdef01234567\n', 'g'),
+    entry('glasshouse-9.9.9/', '', '5'),
+    entry('glasshouse-9.9.9/docs/', '', '5'),
+    entry('glasshouse-9.9.9/docs/big.md', 'docs'),
+    entry('glasshouse-9.9.9/server/', '', '5'),
+    entry('glasshouse-9.9.9/server/tvweb.js', "var TVWEB_VERSION = '9.9.9';\n"));
+  var end = new Buffer(1024); end.fill(0);
+  var tarBuf = Buffer.concat(parts.concat([end]));
+  assert.strictEqual(updater.tarTopName(tarBuf), 'glasshouse-9.9.9');
+  assert.strictEqual(updater.tarTopName(new Buffer(0)), '');
+  var dir = path.join(os.tmpdir(), 'tvweb-untar-' + process.pid);
+  fs.mkdirSync(dir);
+  updater.untar('tar', tarBuf, dir, 'glasshouse-9.9.9', function (err) {
+    assert.ifError(err);
+    assert.ok(fs.existsSync(path.join(dir, 'glasshouse-9.9.9', 'server', 'tvweb.js')), 'the server folder');
+    assert.ok(!fs.existsSync(path.join(dir, 'glasshouse-9.9.9', 'docs')), 'and nothing else');
+    updater.untar('tar', new Buffer('not a tarball'), dir, '', function (err2) {
+      assert.ok(err2, 'a broken archive is an error');
+      // execFile, as node 0.10 has no execFileSync.
+      require('child_process').execFile('rm', ['-rf', dir], function () {
+        console.log('  \u2713 the release is unpacked from memory, its server folder only');
+      });
+    });
+  });
+})();
+
 // 100. A Homebrew Channel install with no package installer wired refuses, unless forced
 (function testHomebrewChannelBypass() {
   updater.init({
@@ -192,6 +241,14 @@ console.log('Running test-updater.js ...');
   assert.deepEqual(found.whatsNew.map(function (r) { return r.version + ' ' + r.summary; }), ['0.92.0 Second.', '0.91.0 First.']);
   assert.strictEqual(found.more, 1, 'the one without a summary is counted');
   assert.strictEqual(updater.readReleases(list, '0.92.0').whatsNew.length, 0, 'nothing new when up to date');
+  assert.deepEqual(found.recent.map(function (r) { return r.version + ' ' + r.summary; }), ['0.89.1 Installed.'],
+    'the installed release is kept with its notes');
+  var upToDate = updater.readReleases(list, '0.92.0');
+  assert.deepEqual(upToDate.recent.map(function (r) { return r.version; }), ['0.92.0', '0.91.0', '0.89.1'],
+    'up to date, the installed and earlier releases with notes are kept, a pre-release and one without notes left out');
+  assert.strictEqual(upToDate.recent[0].url, 'https://x/v0.92.0');
+  assert.deepEqual(updater.readReleases(list, '0.92.0+abc123.dirty').recent.map(function (r) { return r.version; })[0], '0.92.0',
+    'a local build of a release counts as that release');
   assert.strictEqual(updater.readReleases({ message: 'API rate limit exceeded' }, '0.89.1'), null);
   assert.strictEqual(updater.readReleases(rel('0.92.0', 'One.\n\n## Details\nx'), '0.91.0').latest, '0.92.0', 'a single release still reads');
   // Whatever GitHub sends, nothing throws, a stray tag is not the latest, and
@@ -207,4 +264,102 @@ console.log('Running test-updater.js ...');
   console.log('  ✓ each release since the installed one gives its summary, newest first, and older notes none');
 })();
 
-console.log('ALL test-updater.js assertions passed!\n');
+// Compacted server bundle preferred when manifest + sha256 match, falling back on 404 or bad hash.
+(function testCompactedBundleAndFallback() {
+  var fs = require('fs');
+  var os = require('os');
+  var crypto = require('crypto');
+  var child = require('child_process');
+  var fetch = require('../server/lib/fetch');
+
+  var root = path.join(os.tmpdir(), 'tvweb-compact-upd-' + process.pid);
+  child.execFile('rm', ['-rf', root], function () {
+    var bin = path.join(root, 'bin');
+    var srcA = path.join(root, 'src-compact', 'glasshouse-9.9.9', 'server');
+    var srcB = path.join(root, 'src-fallback', 'glasshouse-9.9.9', 'server');
+    [bin, srcA, srcB].forEach(function (d) {
+      d.split(path.sep).reduce(function (acc, p) {
+        acc = acc ? path.join(acc, p) : (p || path.sep);
+        try { fs.mkdirSync(acc); } catch (e) {}
+        return acc;
+      }, '');
+    });
+    fs.writeFileSync(path.join(srcA, 'tvweb.js'), "var TVWEB_VERSION = '9.9.9';/*compact*/\n");
+    fs.writeFileSync(path.join(srcB, 'tvweb.js'), "var TVWEB_VERSION = '9.9.9';/*source*/\n");
+    var compactGz = path.join(root, 'glasshouse-server-9.9.9.tar.gz');
+    var sourceGz = path.join(root, 'source-9.9.9.tar.gz');
+
+    function tarDir(parent, cb) {
+      var out = parent === path.join(root, 'src-compact') ? compactGz : sourceGz;
+      child.execFile('tar', ['-czf', out, '-C', parent, 'glasshouse-9.9.9'], { env: { COPYFILE_DISABLE: '1', PATH: process.env.PATH } }, cb);
+    }
+
+    tarDir(path.join(root, 'src-compact'), function (e1) {
+      assert.ifError(e1);
+      tarDir(path.join(root, 'src-fallback'), function (e2) {
+        assert.ifError(e2);
+        var compactSha = crypto.createHash('sha256').update(fs.readFileSync(compactGz)).digest('hex');
+        var fakeCurl = path.join(bin, 'curl');
+        var curlScript = [
+          '#!/usr/bin/env node',
+          'var fs = require("fs");',
+          'var a = process.argv.slice(2);',
+          'var url = a[a.length - 1];',
+          'var out = a[a.indexOf("-o") + 1];',
+          'function write(d) { if (out === "-") process.stdout.write(d); else fs.writeFileSync(out, d); }',
+          'if (/api\\.github\\.com/.test(url)) {',
+          '  write(JSON.stringify([{ tag_name: "v9.9.9", html_url: "https://example.invalid/", body: "ok" }]));',
+          '} else if (/glasshouse-server-9\\.9\\.9\\.json$/.test(url)) {',
+          '  var mode = process.env.UPD_TEST_MODE;',
+          '  if (mode === "404") { process.exit(22); }',
+          '  var sha = mode === "badsha" ? "0000000000000000000000000000000000000000000000000000000000000000" : process.env.UPD_COMPACT_SHA;',
+          '  write(JSON.stringify({ version: "9.9.9", file: "glasshouse-server-9.9.9.tar.gz", sha256: sha }));',
+          '} else if (/glasshouse-server-9\\.9\\.9\\.tar\\.gz$/.test(url)) {',
+          '  write(fs.readFileSync(process.env.UPD_COMPACT_GZ));',
+          '} else if (/codeload\\.github\\.com/.test(url)) {',
+          '  write(fs.readFileSync(process.env.UPD_SOURCE_GZ));',
+          '} else { process.exit(22); }'
+        ].join('\n');
+        fs.writeFileSync(fakeCurl, curlScript, { mode: 493 });
+        child.execFile('which', ['tar'], function (eTar, tarPath) {
+          assert.ifError(eTar);
+          try { fs.symlinkSync(String(tarPath).trim(), path.join(bin, 'tar')); } catch (e) {}
+
+          function runCase(mode, wantMarker, next) {
+            var inst = path.join(root, 'inst-' + mode);
+            try { fs.mkdirSync(inst); } catch (e) {}
+            fs.writeFileSync(path.join(inst, 'tvweb.js'), "var TVWEB_VERSION = '1.0.0';\n");
+            process.env.UPD_TEST_MODE = mode;
+            process.env.UPD_COMPACT_SHA = compactSha;
+            process.env.UPD_COMPACT_GZ = compactGz;
+            process.env.UPD_SOURCE_GZ = sourceGz;
+            var cfg = { allowControl: true, update: { check: true, client: fakeCurl } };
+            fetch.init({ config: cfg, clientDirs: [bin] });
+            updater.init({ config: cfg, version: '1.0.0', installDir: inst, df: function (d, cb) { cb(null); } });
+            updater.UPDATE.latest = null;
+            updater.UPDATE.checked = 0;
+            updater.UPDATE.attempted = 0;
+            updater.UPDATE.state = 'idle';
+            updater.installUpdate({ force: true }, function (r) {
+              assert.ok(r && r.ok && r.updated, mode + ': update failed ' + JSON.stringify(r));
+              var got = fs.readFileSync(path.join(inst, 'tvweb.js'), 'utf8');
+              assert.ok(got.indexOf(wantMarker) !== -1, mode + ': expected ' + wantMarker + ', got ' + got);
+              next();
+            });
+          }
+
+          runCase('ok', '/*compact*/', function () {
+            runCase('404', '/*source*/', function () {
+              runCase('badsha', '/*source*/', function () {
+                child.execFile('rm', ['-rf', root], function () {
+                  console.log('  ✓ installUpdate uses compacted bundle on matching sha256 and falls back on 404 or mismatch');
+                  console.log('ALL test-updater.js assertions passed!\n');
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+})();

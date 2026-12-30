@@ -13,7 +13,7 @@ function fakeLg(rows) {
   return {
     sets: sets,
     collect: function (sections, cb) {
-      assert.deepEqual(sections, ['promotions', 'uploads', 'sound', 'devices', 'hdmi'], 'no game or picture settings');
+      assert.deepEqual(sections, ['promotions', 'uploads', 'sound', 'devices', 'hdmi', 'pointer', 'timers', 'accessibility', 'subtitles', 'equaliser', 'hbbtv', 'aiPicture'], 'no game or picture settings');
       cb({ ok: true, rows: rows });
     },
     set: function (id, value, cb) {
@@ -32,7 +32,7 @@ var C4_ROWS = [
 ];
 
 var CONFIG = {
-  port: 8080, host: '::', token: 'secret', allowControl: true, allowPower: true,
+  port: 8080, host: '::', token: 'secret', readToken: 'read-access-value', allowControl: true, allowPower: true,
   allowNetworkDebugger: false, allowTileHiding: false,
   mqtt: { enabled: true, host: 'nas', topicPrefix: 'lgtv', password: 'pw' },
   device: { id: 'lg_tv', name: 'Living room', model: 'OLED65C43LA' },
@@ -41,7 +41,8 @@ var CONFIG = {
   ntp: { server: '192.168.8.1', port: 123 },
   history: { enabled: true },
   prometheus: { enabled: true },
-  update: { check: false, intervalHours: 24 }
+  update: { check: false, intervalHours: 24 },
+  screenshots: { enabled: true, maxMiB: 32 }
 };
 
 // The list of apps to install is kept here, not in /var/lib/tvweb.
@@ -61,10 +62,13 @@ var PENDING = require('path').join(require('os').tmpdir(), 'gh-restore-apps-earl
       ntp: { server: '192.168.8.1', port: 123 },
       history: { enabled: true },
       prometheus: { enabled: true },
-      update: { check: false }
+      update: { check: false },
+      screenshots: { maxMiB: 32 }
     }, 'no access, MQTT, device or experimental settings, and no syslog hostname');
     var text = JSON.stringify(b);
     assert.strictEqual(text.indexOf('secret'), -1, 'no token');
+    assert.strictEqual(text.indexOf('"readToken"'), -1, 'no read token key');
+    assert.strictEqual(text.indexOf('read-access-value'), -1, 'no read token value');
     assert.strictEqual(text.indexOf('pw'), -1, 'no MQTT password');
     console.log('  ✓ a backup holds LG\'s known settings and the Glasshouse settings that suit any TV');
   });
@@ -91,7 +95,8 @@ var PENDING = require('path').join(require('os').tmpdir(), 'gh-restore-apps-earl
       history: { enabled: true },
       prometheus: { enabled: 'yes' },
       token: 'other', port: 9999, allowControl: false, host: '0.0.0.0',
-      mqtt: { topicPrefix: 'lgtv' }, allowNetworkDebugger: true
+      mqtt: { topicPrefix: 'lgtv' }, allowNetworkDebugger: true,
+      screenshots: { enabled: false, maxMiB: 64 }
     }
   }, function (r) {
     assert.strictEqual(r.ok, true);
@@ -102,12 +107,26 @@ var PENDING = require('path').join(require('os').tmpdir(), 'gh-restore-apps-earl
       { id: 'avSync', reason: 'value' }, { id: 'deepColor2', reason: 'inactive' }, { id: 'eArc', reason: 'absent' }
     ]);
     assert.deepEqual(r.lg.failed, [{ id: 'refuses', error: 'refused' }]);
-    assert.deepEqual(written, { ntp: { server: '192.168.8.2' } }, 'only an allowed setting that differs is written');
-    assert.deepEqual(r.glasshouse, ['ntp.server']);
+    assert.deepEqual(written, { ntp: { server: '192.168.8.2' }, screenshots: { maxMiB: 64 } }, 'only allowed settings that differ are written');
+    assert.deepEqual(r.glasshouse, ['ntp.server', 'screenshots.maxMiB']);
     assert.strictEqual(r.restart, true);
     console.log('  ✓ a restore sets what this TV has and offers, and says why it skipped the rest');
     console.log('  ✓ a backup cannot change who can reach or control the server');
   });
+})();
+
+// 2b. A file, which may be someone else's, does not decide where the logs go
+(function () {
+  function restore(now, syslog) {
+    var wrote = null, reply = null;
+    backup.init({ lgSettings: fakeLg(C4_ROWS), config: { syslog: now }, writeSettings: function (p, cb) { wrote = p; cb(null); } });
+    backup.restore({ format: 'glasshouse-backup', version: 1, glasshouse: { syslog: syslog } }, function (r) { reply = r; });
+    return { wrote: wrote, left: reply.logsLeft };
+  }
+  assert.deepEqual(restore({}, { server: 'logs.example', port: 514, redact: false }), { wrote: { syslog: { port: 514 } }, left: true });
+  assert.deepEqual(restore({ server: 'nas', redact: true }, { server: 'nas', redact: true }), { wrote: null, left: false }, 'its own is no change');
+  assert.deepEqual(restore({ server: 'nas', redact: false }, { server: '', redact: true }), { wrote: { syslog: { server: '', redact: true } }, left: false }, 'it can switch it off');
+  console.log('  ✓ a restore neither sends the logs anywhere new nor shows more in them');
 })();
 
 // 3. Files that are not a backup this TV can take
@@ -120,7 +139,7 @@ var PENDING = require('path').join(require('os').tmpdir(), 'gh-restore-apps-earl
     assert.strictEqual(r.ok, false, 'from a newer Glasshouse');
   });
   assert.deepEqual(lg.sets, [], 'nothing set');
-  backup.restore({ format: 'glasshouse-backup', version: 1, lg: { homePromotion: false } }, function (r) {
+  backup.restore({ format: 'glasshouse-backup', version: 1, lg: { homePromotion: false }, glasshouse: { screenshots: { maxMiB: 0 } } }, function (r) {
     assert.strictEqual(r.ok, true);
     assert.strictEqual(r.restart, false, 'nothing of Glasshouse\'s changed, so no restart');
   });

@@ -39,6 +39,12 @@ var BUTTON_CODES = {
   428: 'voice',
   1083: 'movies',
   1117: 'googleassistant',
+  // Additional MR25GA / Remote tab keys, IR_KEY_* in /usr/share/X11/xkb/keycodes/lg less 8.
+  362: 'guide',
+  994: 'screenremote',
+  1023: 'homehub',
+  1107: 'slingtv',
+  1124: 'multikey',
   18874385: 'red',
   18874386: 'green',
   18874387: 'yellow',
@@ -58,13 +64,26 @@ var BUTTON_CODES = {
 // IR_KEY_HOME in /usr/share/X11/xkb/keycodes/lg (781) less the 8 xkb adds; the
 // same on a G3 (webOS 9.2) and a B4 (webOS 10.3).
 var HOME_CODE = 773;
+// The microphone (AI) button, reported going down and up too: Home Assistant
+// voice on webOS 11 listens while it is held (lib/havoice).
+var MIC_CODE = 428;
+// KEY_LGE_CURSOR_HIDE (1207 in /usr/share/X11/xkb/keycodes/lg, less 8): the
+// Magic Remote sends it by itself when its pointer times out, about a minute
+// after the remote last moved (a G2, webOS 7.3.1, #1628). No one pressed a key,
+// so it neither closes a screen saver nor counts as use.
+var CURSOR_HIDE_CODE = 1199;
 
 var onButtonFn = null;
+var onPhysicalKeyFn = null;
+// Whether lib/homerelay holds "LGE RCU", whose keys then come from "LGE Simple Premium".
+var relayHoldsFn = function () { return false; };
 var onHomeKeyFn = null;
+var onMicKeyFn = null;
 // Every key going down, for closing a screen saver tvpower does not know of.
 var onAnyKeyFn = null;
 // The Magic Remote's pointer moving, at most once a second (the Python worker only).
 var onPointerFn = null;
+var onWheelFn = null;
 // Who wants the worker running: MQTT for the coloured buttons, Glasshouse Home
 // for the Home button, the screen saver while one it launched shows. It runs
 // while any do.
@@ -106,9 +125,37 @@ function findRcuDevices() {
   return found;
 }
 
-function handleParsedEvent(type, code, val) {
-  if (type === EV_KEY && val === KEY_PRESS && process.argv.indexOf('--worker') === -1 && onAnyKeyFn) {
-    onAnyKeyFn(code);
+function handlePhysicalKey(code, name) {
+  if (onPhysicalKeyFn && typeof name === 'string' && (/^(LGE RCU|LGE M-RCU - Builtin \[\d+\])$/.test(name) ||
+    (name === 'LGE Simple Premium' && relayHoldsFn()))) {
+    onPhysicalKeyFn(code, name);
+  }
+}
+
+function reportKey(code) {
+  if (onAnyKeyFn && code !== CURSOR_HIDE_CODE) onAnyKeyFn(code);
+}
+
+function handleParsedEvent(type, code, val, deviceName) {
+  // Linux REL_WHEEL is positive upwards, opposite to the browser's deltaY.
+  if (type === 2 && code === 8 && val) {
+    var step = val > 0 ? -1 : 1;
+    if (process.argv.indexOf('--worker') !== -1) {
+      try { process.stdout.write('wheel ' + step + '\n'); } catch (e) {}
+    } else if (onWheelFn) onWheelFn(step);
+    return;
+  }
+  if (type === EV_KEY && val === KEY_PRESS && process.argv.indexOf('--worker') === -1) {
+    reportKey(code);
+  }
+  if (type === EV_KEY && code === MIC_CODE && (val === 0 || val === 1)) {
+    if (process.argv.indexOf('--worker') !== -1) {
+      try { process.stdout.write('mic ' + val + '\n'); } catch (e) {}
+    } else if (onMicKeyFn) {
+      onMicKeyFn(val === 1);
+    }
+    // Its press goes on as the voice button's, as before.
+    if (val === 0) return;
   }
   if (type === EV_KEY && code === HOME_CODE && (val === 0 || val === 1)) {
     if (process.argv.indexOf('--worker') !== -1) {
@@ -119,6 +166,13 @@ function handleParsedEvent(type, code, val) {
     return;
   }
   if (type !== EV_KEY || val !== KEY_PRESS) return;
+  if (deviceName) {
+    if (process.argv.indexOf('--worker') !== -1) {
+      try { process.stdout.write('evdev ' + code + ' ' + JSON.stringify(deviceName) + '\n'); } catch (e) {}
+    } else {
+      handlePhysicalKey(code, deviceName);
+    }
+  }
   var color = BUTTON_CODES[code];
   if (!color) {
     if (process.argv.indexOf('--worker') !== -1) {
@@ -143,7 +197,9 @@ function handleParsedEvent(type, code, val) {
 }
 
 function createDeviceStream(devPath) {
-  var stream;
+  var stream, devicePath = null, deviceName = '';
+  var sysfs = '/sys/class/input/' + path.basename(devPath) + '/device';
+  try { devicePath = fs.realpathSync(sysfs); } catch (e) {}
   try {
     stream = fs.createReadStream(devPath, { flags: 'r' });
   } catch (e) {
@@ -158,6 +214,14 @@ function createDeviceStream(devPath) {
   var codeOff = (evSize === 24) ? 18 : 10;
   var valOff = (evSize === 24) ? 20 : 12;
 
+  stream.on('open', function () {
+    try {
+      if (devicePath && devicePath === fs.realpathSync(sysfs)) {
+        deviceName = fs.readFileSync(path.join(devicePath, 'name'), 'utf8').trim();
+      }
+    } catch (e) {}
+  });
+
   stream.on('data', function (chunk) {
     if (!chunk || !Buffer.isBuffer(chunk)) return;
     var buf = chunk;
@@ -171,7 +235,7 @@ function createDeviceStream(devPath) {
       var type = buf.readUInt16LE(i + typeOff);
       var code = buf.readUInt16LE(i + codeOff);
       var val = buf.readInt32LE(i + valOff);
-      handleParsedEvent(type, code, val);
+      handleParsedEvent(type, code, val, deviceName);
       i += evSize;
     }
 
@@ -251,7 +315,10 @@ function start() {
   // stdio value, and refuses it in the list (#1256).
   try {
     if (pyBin && fs.existsSync(pyScript)) {
-      child = child_process.spawn(pyBin, [pyScript], {
+      // This long-lived worker only uses the standard library. Skip site
+      // initialization and its extra imports on both Python 2 and 3.
+      var run = require('./children').withoutInherited(pyBin, ['-S', pyScript]);
+      child = child_process.spawn(run.cmd, run.args, {
         stdio: ['pipe', 'pipe', 2]
       });
     } else {
@@ -259,7 +326,8 @@ function start() {
       var env = {};
       for (var k in process.env) env[k] = process.env[k];
       env.UV_THREADPOOL_SIZE = '16';
-      child = child_process.spawn(process.execPath, [__filename, '--worker'], {
+      var runWorker = require('./children').withoutInherited(process.execPath, [__filename, '--worker']);
+      child = child_process.spawn(runWorker.cmd, runWorker.args, {
         env: env,
         stdio: ['pipe', 'pipe', 2]
       });
@@ -283,13 +351,27 @@ function start() {
         var line = lines[i].trim();
         if (!line) continue;
         var parts = line.split(' ');
+        if (parts[0] === 'evdev') {
+          var deviceName;
+          try { deviceName = JSON.parse(parts.slice(2).join(' ')); } catch (e) { continue; }
+          handlePhysicalKey(parseInt(parts[1], 10), deviceName);
+          continue;
+        }
         if (parts[0] === 'home') {
-          if (parts[1] === '1' && onAnyKeyFn) onAnyKeyFn(HOME_CODE);
+          if (parts[1] === '1') reportKey(HOME_CODE);
           if (onHomeKeyFn) onHomeKeyFn(parts[1] === '1');
           continue;
         }
+        if (parts[0] === 'mic') {
+          if (onMicKeyFn) onMicKeyFn(parts[1] === '1');
+          continue;
+        }
         if (parts[0] === 'key') {
-          if (onAnyKeyFn) onAnyKeyFn(parseInt(parts[1], 10));
+          reportKey(parseInt(parts[1], 10));
+          continue;
+        }
+        if (parts[0] === 'wheel') {
+          if (onWheelFn) onWheelFn(Number(parts[1]));
           continue;
         }
         if (parts[0] === 'pointer') {
@@ -299,7 +381,7 @@ function start() {
         var color = parts[0];
         var code = parseInt(parts[1], 10);
         if (BUTTON_CODES[code]) {
-          if (onAnyKeyFn) onAnyKeyFn(code);
+          reportKey(code);
           if (onButtonFn) onButtonFn(color, code);
         }
       }
@@ -331,8 +413,12 @@ function start() {
 function init(opts) {
   opts = opts || {};
   onButtonFn = opts.onButton;
+  onPhysicalKeyFn = opts.onPhysicalKey || null;
+  relayHoldsFn = typeof opts.relayHolds === 'function' ? opts.relayHolds : function () { return false; };
   onHomeKeyFn = opts.onHomeKey || null;
+  onMicKeyFn = opts.onMicKey || null;
   onAnyKeyFn = opts.onAnyKey || null;
+  onWheelFn = opts.onWheel || null;
   onPointerFn = opts.onPointer || null;
 }
 
@@ -377,6 +463,7 @@ module.exports = {
   findRcuDevices: findRcuDevices,
   handleParsedEvent: handleParsedEvent,
   HOME_CODE: HOME_CODE,
+  MIC_CODE: MIC_CODE,
   init: init,
   want: want,
   start: start,

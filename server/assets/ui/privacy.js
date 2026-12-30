@@ -28,6 +28,106 @@ function pvRow(name, detail, pillHtml) {
          `<div class="d">${detail}</div></div><div>${pillHtml}</div></div>`;
 }
 
+// A break in the ring repeats the warning without relying on colour.
+// The About drawing supplies the clock, including its reduced-motion frame.
+let lastAmberFrame = null;
+function privacyRing(ctx, x, y, size, elapsed, built, ink, still) {
+  const open = ctx.canvas.dataset.state === 'warn';
+  const radius = size * 0.34, height = radius * 0.30;
+  // Once the TV confirms the change, trace the ring without rebuilding the house.
+  if (still) lastAmberFrame = null;
+  else if (open) lastAmberFrame = elapsed;
+  const closing = !open && lastAmberFrame !== null;
+  const since = closing ? elapsed - lastAmberFrame - 0.9 : elapsed;
+  const progress = closing ? Math.min(1, 1 + since / 0.9) : built;
+  const start = -Math.PI / 2, sweep = Math.PI * 2 * progress;
+  ctx.save();
+  ctx.translate(x, y + size * 0.118);
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = 1.4;
+  ctx.globalAlpha = 0.64;
+  if (open) ctx.setLineDash([6, 7]);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, radius, height, 0, start, start + sweep);
+  ctx.stroke();
+  if (!open) {
+    const angle = start + sweep + Math.max(0, since) * 0.65;
+    ctx.translate(radius * Math.cos(angle), height * Math.sin(angle));
+    for (const r of [10, 6, 2.5]) {
+      ctx.globalAlpha = r === 2.5 ? 1 : 0.12;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+aboutHouse(q('ps-house'), privacyRing);
+
+const privacySymbols = {
+  watching: '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M6 9V8h2m8 0h2v1M6 13v1h2m8 0h2v-1M5 11h14"/>',
+  ads: '<path d="M4 7a9 9 0 0 1 17 5M3 15l.3-4M6 18c1.5-3 .1-6.5 2-9a5.5 5.5 0 0 1 9.7 3c0 3 .2 5 1.3 6M9 20c1.4-3.3.6-6 1-8a2.2 2.2 0 0 1 4.4 0c0 3 .1 6 1.6 8M12 17l-.5 4"/>',
+  reports: '<path d="M3 3v17a1 1 0 0 0 1 1h17M6 13h3l3-7 3.5 10 2.5-6h4"/>',
+  onScreen: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M6 6.5h.1M9 6.5h.1M6 13h6M6 16h4M16 12l3 2.5-3 2.5z"/>'
+};
+
+function privacyHeadline(areas) {
+  const active = areas.filter(a => a.items.length);
+  if (!active.length) return t('pv.allOff', 'Tracking and ads are off');
+  if (active.length === 1) {
+    const area = active[0];
+    if (area.id === 'onScreen') return t('pv.promotionsOn', 'LG promotions are on');
+    if (area.id === 'reports') return t('pv.reportsOn', 'Usage reporting is on');
+    if (area.items.every(item => item.action === 'setAdBlock')) return t('pv.blockerOff', 'The ad blocker is off');
+  }
+  if (active.every(a => a.id === 'watching' || a.id === 'ads')) return t('pv.trackingOn', 'Some tracking is still enabled');
+  return t('pv.review', 'Check these privacy settings');
+}
+
+// Jump to the first outstanding control, or the corresponding section for review.
+function privacyDestination(area) {
+  const item = area.items[0];
+  if (item && item.action === 'consent') {
+    const toggle = Array.from(q('pv-consent').querySelectorAll('[data-key]')).find(b => b.dataset.key === item.value.key);
+    if (toggle) return toggle.closest('.pv-row');
+  }
+  switch (area.id) {
+    case 'watching': return q('pv-live').closest('.pv-grp');
+    case 'ads': return item && item.action === 'limitAdTracking'
+      ? q('pv-adid').closest('.pv-adid-sec').querySelector('summary') : q('ab-cards').closest('.pv-ab').querySelector('.pv-h');
+    case 'reports': return !q('pv-uploads-d').hidden && !(item && item.service)
+      ? q('pv-uploads-d').querySelector('summary') : q('pv-daemons').closest('.pv-grp');
+    case 'onScreen': return q('pv-promo-d').hidden ? null : q('pv-promo-d').querySelector('summary');
+  }
+}
+
+function openPrivacyArea(target) {
+  for (let el = target; el; el = el.parentElement) {
+    if (el.tagName === 'DETAILS') el.open = true;
+  }
+  if (target.tagName !== 'SUMMARY') target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'start' });
+}
+
+function privacyArea(area) {
+  const target = privacyDestination(area);
+  const row = document.createElement(target ? 'button' : 'div');
+  row.className = 'ps-area';
+  if (target) {
+    row.type = 'button';
+    row.onclick = () => openPrivacyArea(target);
+  }
+  const n = area.items.length;
+  row.innerHTML = `<span class="ps-st${n ? ' warn' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${privacySymbols[area.id] || ''}</svg>` +
+    esc(n ? t('pv.areaOn', '{n} on', { n }) : t('common.off', 'Off')) + '</span>' +
+    `<span class="n">${esc(area.name)}</span><span class="d">${esc(area.detail)}</span>` +
+    (n ? `<span class="on"><b>${esc(t('pv.stillOnLabel', 'Still on'))}</b> · ${area.items.map(i => esc(i.label)).join(', ')}</span>` : '');
+  return row;
+}
+
 /*
  * The short view the tab leads with. The server works out what is still on,
  * so this and the TV dashboard count the same things; the rest of the tab
@@ -35,27 +135,29 @@ function pvRow(name, detail, pillHtml) {
  */
 function renderSimple(d) {
   const sm = d.simple;
+  q('ps-error').hidden = true;
   q('ps').hidden = !sm;
   if (!sm) return;
-  q('ps-dot').className = 'ps-dot ' + (sm.total ? 'warn' : 'good');
-  q('ps-head').textContent = sm.total
-    ? (sm.total === 1 ? t('pv.stillOn.one', '1 thing is still on') : t('pv.stillOn', '{n} things are still on', { n: sm.total }))
-    : t('pv.allOff', 'Tracking and ads are off');
-  q('ps-sub').textContent = sm.total
-    ? t('pv.allOff.hint', 'Switching it all off includes blocking LG\u2019s ad and tracking servers. If an app stops working afterwards, switch the blocker off under Advanced.')
-    : t('pv.allOff.watch', 'If an LG update switches anything back on, it shows here.');
-  q('ps-areas').innerHTML = sm.areas.map(a => {
-    const n = a.items.length;
-    return `<div class="ps-area">` +
-      `<span class="ps-st${n ? ' warn' : ''}">${esc(n ? t('pv.areaOn', '{n} on', { n }) : t('common.off', 'Off'))}</span>` +
-      `<div class="n">${esc(a.name)}</div><div class="d">${esc(a.detail)}</div>` +
-      (n ? `<div class="on"><b>${esc(t('pv.stillOnLabel', 'Still on'))}</b> &middot; ${a.items.map(i => esc(i.label)).join(', ')}</div>` : '') +
-      `</div>`;
-  }).join('');
+  // The server counts tracking and ads separately from features kept on, such as voice.
+  const state = sm.total ? 'warn' : 'good';
+  q('ps-house').dataset.state = state;
+  q('ps-dot').className = 'ps-dot ' + state;
+  q('ps-actions').hidden = !sm.total;
+  if (sm.total) q('ps-msg').textContent = '';
+  q('ps-head').textContent = privacyHeadline(sm.areas);
+  const items = sm.areas.flatMap(a => a.items);
+  const blocker = items.some(i => i.action === 'setAdBlock');
+  const onlyBlocker = blocker && items.length === 1;
+  const detail = items.length > 2 ? sm.areas.filter(a => a.items.length).map(a => a.name) : items.map(i => i.label);
+  q('ps-sub').textContent = !sm.total
+    ? ''
+    : detail.join(' · ') + (blocker ? '. ' + t('pv.blockHint', 'If an app stops working, turn the blocker off under Advanced.') : '');
+  q('ps-areas').replaceChildren(...sm.areas.map(privacyArea));
   const go = q('ps-go');
   if (!go.dataset.busy) {
     go.disabled = !sm.total || d.consentWritable === false;
-    go.textContent = sm.total ? t('pv.switchAllOff', 'Switch it all off') : t('pv.allSwitchedOff', 'All switched off');
+    go.textContent = onlyBlocker ? t('pv.blockAds', 'Block ads and tracking')
+      : sm.total ? t('pv.switchAllOff', 'Switch it all off') : t('pv.allSwitchedOff', 'All switched off');
   }
   q('ps-keep').hidden = !sm.kept.length;
   q('ps-keep').textContent = sm.kept.length
@@ -80,12 +182,302 @@ async function switchAllOff() {
   loadPrivacy();
 }
 
+function privacyPreviewTV() {
+  return '<rect x="14" y="25" width="36" height="24" rx="2.5" fill="none" stroke="rgba(255,255,255,.82)" stroke-width="1.6"/>' +
+    '<path d="M26 49v5M38 49v5M21 54h22" stroke="rgba(255,255,255,.52)" stroke-width="1.6" stroke-linecap="round"/>';
+}
+
+function connectionPreview(sim,custom) {
+  const paths=sim
+    ? `<g fill="none">
+        <path d="M50 32H76a5.5 5.5 0 0 1 0 11H52m4-4-4 4 4 4" stroke="#ffb04f" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M88 23v29" stroke="#ffb04f" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M94 32h30M94 43h30" stroke="rgba(255,255,255,.22)" stroke-width="1.4" stroke-dasharray="2 3"/>
+        <g stroke="rgba(255,255,255,.3)" stroke-width="1.4"><circle cx="131" cy="32" r="4"/><circle cx="131" cy="43" r="4"/></g>
+      </g>`
+     : custom ? `<g stroke="#30de61" fill="none" stroke-width="1.8"><path d="M50 37h29m20 0h25"/><rect x="83" y="34" width="12" height="10" rx="2"/><path d="M85 34v-3a4 4 0 0 1 8 0v3"/></g><circle cx="131" cy="37" r="4" fill="#30de61"/>`
+    : `<path d="M50 37h74" stroke="#30de61" stroke-width="1.8"/>
+       <circle cx="131" cy="37" r="4" fill="#30de61"/>`;
+  return `<svg class="hm-ab-svg" viewBox="0 0 156 80" aria-hidden="true">${privacyPreviewTV()}${paths}</svg>`;
+}
+
+function urlMessage(result) {
+  if(!result) return '';
+  if(result.code>=300 && result.code<400) return 'HTTP '+result.code+' · '+t('pv.customCheck.redirect', 'Enter the final URL directly.');
+  if(result.code) return 'HTTP '+result.code+' · '+(result.ok?t('pv.customCheck.passed', 'URL reachable'):t('pv.customCheck.rejected', 'Expected an HTTP 2xx response.'));
+  return ({url:t('pv.customCheck.invalid', 'Enter a public HTTPS URL on port 443 without credentials, parameters or a fragment.'),private:t('pv.customCheck.private', 'The address must resolve to a public IPv4 address.'),dns:t('pv.customCheck.lookup', 'Could not resolve the custom domain.'),tls:t('pv.customCheck.cert', 'Could not verify the TLS connection.'),timeout:t('pv.customCheck.timeout', 'No response within 5 seconds.'),busy:t('pv.customCheck.running', 'Check in progress')})[result.reason] || t('pv.customCheck.connect', 'Could not connect to the server.');
+}
+function editCustom() {
+  const panel=q('custom-box');
+  if(panel.dataset.testing) return;
+  panel.hidden=false;
+  if(!panel.dataset.edit && panel.dataset.savedUrl) {
+    if(q('local-check-custom').getAttribute('aria-pressed')==='true') return loadLocalCheck('check');
+    q('custom-url').value=panel.dataset.savedUrl;
+    return submitCustom(true);
+  }
+  panel.dataset.edit='yes';
+  q('custom-cancel').hidden=false;
+  q('custom-url').focus();
+}
+function customResult(result) {
+  const label=q('custom-result');
+  label.textContent=urlMessage(result);
+  label.style.color=result?.ok?'var(--green)':'var(--cand)';
+}
+function renderCustomCheck(st) {
+  const panel=q('custom-box');
+  if(!panel) return;
+  const input=q('custom-url');
+  panel.dataset.savedUrl=st.url || 'https://rorygallagher2024.github.io/glasshouse/';
+  if(!panel.dataset.edit && document.activeElement!==input) input.value=panel.dataset.savedUrl;
+  panel.hidden=!st.custom && !panel.dataset.edit;
+  input.disabled=!st.writable;
+  q('custom-apply').disabled=!st.writable || !!panel.dataset.testing;
+  q('custom-test').disabled=!st.writable || !!panel.dataset.testing;
+  q('custom-cancel').hidden=!panel.dataset.edit;
+  const current=q('custom-current');
+  current.textContent=st.custom?t('pv.customCheck.current', 'Active URL')+' '+st.url:'';
+  current.hidden=!st.custom;
+}
+function cancelCustom() {
+  const panel=q('custom-box');
+  delete panel.dataset.edit;
+  customResult(null);
+  q('local-check-custom').focus();
+  loadLocalCheck();
+}
+async function submitCustom(apply) {
+  const panel=q('custom-box'), input=q('custom-url');
+  if(panel.dataset.testing || !input.reportValidity()) return;
+  const url=input.value.trim();
+  if(!url) return customResult({reason:'url'});
+  panel.dataset.testing='yes';
+  q('custom-test').disabled=q('custom-apply').disabled=true;
+  const label=q('custom-result');
+  label.textContent=t('pv.customCheck.checking', 'Checking URL…');
+  label.style.color='';
+  try {
+    if(apply) {
+      await loadLocalCheck({customUrl:url});
+    } else {
+      const resp=await fetch(api('/api/local-connectivity'),{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({testUrl:url}),
+        signal:AbortSignal.timeout(10000)});
+      const result=await resp.json();
+      if(input.value.trim()===url) customResult(result);
+    }
+  } catch (_) {customResult({reason:'connect'});}
+  finally {
+    delete panel.dataset.testing;
+    q('custom-test').disabled=q('custom-apply').disabled=input.disabled;
+  }
+}
+
+function localCheckCard(sim, active, writable, custom=false) {
+  const b=q(custom?'local-check-custom':sim?'local-check-sim':'local-check-lg');
+  if(!b) return;
+  setPickCard(b, {
+    picture: `<span class="hm-s hm-s-ab ${sim?'ab-full':'ab-ads'}">${connectionPreview(sim,custom)}</span>`,
+    on: active, warn: sim, disabled: !writable,
+    name: custom?t('pv.customCheck.custom', 'Custom check'):sim?t('pv.connectivity.sim', 'Simulate internet access'):t('pv.connectivity.lg', 'LG check'),
+    desc: custom?t('pv.customCheck.desc', 'Checks a website you choose instead of LG’s server. That site sees your public IP address.'):sim?t('pv.connectivity.simDesc', 'Glasshouse answers the check on the TV itself so apps see the TV as online, even when your router blocks internet access. Still needs DNS for LG’s check address.'):t('pv.connectivity.lgDesc', 'Default. webOS checks an LG server to decide whether the TV is online.')
+  });
+}
+
+function connectionDiagram(mode, simulated) {
+  const wait=mode==='busy' || mode==='retry', ok=mode==='online' || mode==='local' || mode==='active';
+  const loop=mode==='local' || (simulated && mode!=='online');
+  const route=loop?'M50 31H72a6 6 0 0 1 0 12H52':'M50 37H98';
+  const ink=ok || wait?(loop?'#ffb04f':'#30de61'):'#888';
+  const motion=wait && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return `<svg width="142" height="48" viewBox="7 18 122 42" aria-hidden="true" fill="none" stroke-width="1.8" stroke-linejoin="round">
+    ${privacyPreviewTV()}
+    <g stroke="${ink}">
+      <path d="${route}" ${ok?'':'stroke-dasharray="3 3"'}/>
+      ${loop?'<path d="m57 38-5 5 5 5"/><path d="M84 37h14" stroke="#555" stroke-dasharray="2 3"/>':''}
+    </g>
+    <g transform="translate(111 37)" stroke="${loop?'#505050':ink}">
+      <circle r="10"/><ellipse rx="4.5" ry="10"/><path d="M-10 0h20"/>
+    </g>
+    ${motion?'<circle r="3.3" fill="'+ink+'" stroke="#090909" stroke-width="1"><animateMotion dur="0.9s" repeatCount="'+(mode==='retry'?'indefinite':'1')+'" path="'+route+'"/></circle>':''}
+    ${ok?'<path d="m24 37 5 5 10-11" stroke="#30de61" stroke-width="2.6" stroke-linecap="round"/>':mode==='failed'?'<path d="m27 32 10 10m0-10-10 10" stroke="#ffb04f"/>':''}
+  </svg>`;
+}
+
+async function refreshConnectionDetails() {
+  const panel=q('local-check-box'), target=q('local-check-service');
+  if(!panel?.open || !target || target.loading) return;
+  target.loading=true;
+  try {
+    const response=await fetch(api('/api/local-connectivity?details=1'),{cache:'no-store'});
+    const s=response.ok && (await response.json()).service;
+    if(!s) throw Error();
+    const pair=(label,value)=>pvRow(esc(label),'','<span style="overflow-wrap:anywhere">'+esc(value)+'</span>');
+    const html=pair(t('pv.connectivity.dns', 'DNS servers'),s.dns.join(' · ') || t('pv.connectivity.unknown', 'No data'))+
+      pair(s.host+' (IPv4)',s.ipv4.join(' · ') || t('pv.connectivity.noIp', 'No IPv4 address'));
+    if(target._html!==html) target.innerHTML=target._html=html;
+  } catch (_) {
+    target.textContent=t('pv.connectivity.noConnection', 'No active connection details available.');
+    target._html=null;
+  } finally {target.loading=false;}
+}
+
+let localCheckTimer, localCheckRequest = 0;
+async function loadLocalCheck(change) {
+  const box=q('local-check-box'), row=q('local-check-row'), pane=q('serverpane');
+  if (!box || !row || (change===undefined && (!pane || pane.hidden || pane.getAttribute('data-server-view')!=='advanced'))) return;
+  const id=++localCheckRequest;
+  clearTimeout(localCheckTimer);
+  const cards=[q('local-check-lg'),q('local-check-sim')];
+  const customWrite=!!change?.customUrl;
+  const force=change==='check', write=customWrite || force || typeof change==='boolean';
+  const animation=write && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? new Promise(done=>window.setTimeout(done,920)) : null;
+  const btn=q('local-check-now');
+  const allCards=cards.concat(q('local-check-custom')).filter(Boolean);
+  const previous=allCards.find(b=>b.getAttribute('aria-pressed')==='true');
+  function selectPending(selected) {
+    localCheckCard(false,selected===cards[0],false);
+    localCheckCard(true,selected===cards[1],false);
+    localCheckCard(false,selected===allCards[2],false,true);
+  }
+  if(write && !force) selectPending(customWrite?allCards[2]:cards[change?1:0]);
+  else if(force) allCards.forEach(b=>b.disabled=true);
+  if (btn && write) {
+    btn.disabled=true;
+    const diagram=q('local-check-diagram');
+    const simulated=force ? cards[1].getAttribute('aria-pressed')==='true' : change===true;
+    if(diagram) diagram.innerHTML=connectionDiagram('busy',simulated);
+    const status=q('local-check-result');
+    if(status) status.textContent=change===true?t('pv.connectivity.starting', 'Preparing simulation…'):t('pv.connectivity.checking', 'Checking…');
+    btn.textContent=t('pv.connectivity.checking', 'Checking…');
+  }
+  try {
+    const opts=write ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(customWrite?change:force?{check:true}:{enabled:change})} : {cache:'no-store'};
+    const controller=new AbortController();
+    opts.signal=controller.signal;
+    const timeout=setTimeout(()=>controller.abort(),12000);
+    let st;
+    try {
+      const resp=await fetch(api('/api/local-connectivity'),opts);
+      if(customWrite && resp.status===400) {
+        selectPending(previous);
+        customResult({reason:'url'});
+        return loadLocalCheck();
+      }
+      if (!resp.ok) throw Error('HTTP '+resp.status);
+      st=await resp.json();
+      if(id!==localCheckRequest) return;
+      box.hidden=st.supported===false;
+      q('local-check-dns-only').hidden=st.dnsOnly!==true;
+      ['local-check-modes','local-check-row','local-check-details'].forEach(id=>{ const el=q(id); if(el) el.hidden=st.supported===false; });
+      if(st.supported===false) return;
+      q('local-check-custom').hidden=st.customSupported===false;
+    } finally {clearTimeout(timeout);}
+    if(animation) await animation;
+    if (id!==localCheckRequest) return;
+    localCheckCard(false,!st.enabled,st.writable);
+    const custom=!!st.custom;
+    localCheckCard(true,st.enabled && !custom,st.writable);
+    localCheckCard(false,custom,st.writable,true);
+    const summary=q('local-check-summary');
+    if(summary) summary.textContent=custom?t('pv.customCheck.custom', 'Custom check'):st.enabled?t('pv.connectivity.sim', 'Simulate internet access'):t('pv.connectivity.lg', 'LG check');
+    const panel=q('custom-box');
+    if(panel && (customWrite || typeof change==='boolean')) {
+      delete panel.dataset.edit;
+      customResult(null);
+    }
+    renderCustomCheck(st);
+    const customWarning=q('custom-dns-warning');
+    if(customWarning) customWarning.hidden=!(custom && st.dnsIssue);
+    const warning=q('local-check-dns-warning');
+    if(warning) warning.hidden=!(st.enabled && !custom && st.dnsIssue);
+    const n=st.network || {};
+    const reachable=n.http==null?n.internet:n.http;
+    const busy=!!st.pending;
+    const background=!busy && !!n.checking;
+    const retrying=background && reachable===false;
+    const time=ts=>ts ? new Date(ts).toLocaleTimeString(I18N.lang()) : '—';
+    const badge=(text,cls)=>'<span class="pill '+cls+'">'+esc(text)+'</span>';
+    const online=n.state==='online' && reachable===true;
+    const local=st.enabled && st.ready && st.last && st.recent!==false && online;
+    const active=st.enabled && st.ready && online && st.last && !local;
+    const dnsStandby=st.enabled && !custom && st.ready && st.dnsOnly && !st.last && online && !st.error && !busy;
+    const checkFailed=custom && st.result && !st.result.ok;
+    const waiting=st.enabled && !st.error && !checkFailed && !local && !active && !dnsStandby && (st.starting || retrying || st.probing);
+    const unverified=st.enabled && !local && !active && !dnsStandby && !waiting && !busy;
+    const status=custom && checkFailed?t('pv.customCheck.failed', 'Custom check failed'):
+      custom && waiting?t('pv.customCheck.checking', 'Checking URL…'):custom && unverified?t('pv.customCheck.unverified', 'Waiting for a TV check'):
+      custom && local?t('pv.customCheck.success', 'Online · custom check'):custom && active?t('pv.customCheck.active', 'Online · custom check enabled'):dnsStandby?t('pv.connectivity.active', 'Online · simulation enabled'):waiting?t('pv.connectivity.starting', 'Preparing simulation…'):unverified?t('pv.connectivity.unverified', 'Waiting for a TV check'):busy?t('pv.connectivity.checking', 'Checking…'):retrying?t('pv.connectivity.unconfirmed', 'Connection not confirmed'):active?t('pv.connectivity.active', 'Online · simulation enabled'):local?t('pv.connectivity.simulated', 'Online · simulated'):({
+      online:t('pv.connectivity.online', 'Online'), ready:t('pv.connectivity.ready', 'Local network only'), offline:t('pv.connectivity.offline', 'Offline'), idle:t('pv.connectivity.idle', 'Disconnected'),
+      association:t('pv.connectivity.association', 'Connecting…'), configuration:t('pv.connectivity.configuration', 'Configuring…'), disconnect:t('pv.connectivity.disconnect', 'Disconnecting…'), failure:t('pv.connectivity.failure', 'Connection error')
+    }[n.state] || t('pv.connectivity.unknown', 'No data'));
+    const when=st.requestedAt?t('pv.connectivity.last', 'Last manual check at {time}', {time:time(st.requestedAt)}):t('pv.connectivity.hint', 'Check the connection status reported to apps.');
+    const detail=checkFailed?urlMessage(st.result):custom && st.error && !st.dnsIssue?t('pv.customCheck.unavailable', 'Check unavailable. Check your network settings.'):st.enabled && st.dnsIssue?t('pv.connectivity.dnsError', 'Unable to resolve the LG test address.'):
+      st.enabled && st.error?t('pv.connectivity.error', 'Simulation unavailable. Check your network connection.'):
+      dnsStandby?t('pv.connectivity.dnsStandby', 'This TV checked via DNS without sending a web request. Simulation is ready if webOS sends one.'):
+      waiting?t('pv.connectivity.waiting', 'Waiting for webOS to confirm the connection…'):unverified?t('pv.connectivity.tryAgain', 'webOS has not sent a check to Glasshouse yet. Select “Check now” to test it.'):background?t('pv.connectivity.background', 'webOS is checking the connection in the background.'):when;
+    const mode=custom && (local || active)?'online':dnsStandby?'active':waiting || retrying?'retry':unverified?'failed':busy?'unknown':local?'local':active?'active':online?'online':reachable===false?'failed':'unknown';
+    const success=mode==='local' || mode==='online' || mode==='active';
+    const result=success?'<span style="color:var(--green)">OK · '+esc(status)+'</span>':
+      waiting || unverified || n.state==='ready'?'<span style="color:var(--cand)">'+esc(status)+'</span>':esc(status);
+    const html='<div class="pv-row pv-conn-status">'+
+      '<span id="local-check-diagram" class="pv-conn-diagram">'+connectionDiagram(mode,st.enabled && !custom)+'</span>'+
+      '<div class="pv-conn-copy"><div class="n">'+esc(t('pv.connectivity.status', 'webOS status'))+' · <span id="local-check-result">'+result+'</span></div><div class="d">'+esc(detail)+'</div></div>'+
+      '<button type="button" class="pill" id="local-check-now" onclick="loadLocalCheck(\'check\')"'+
+      (busy || !st.writable?' disabled':'')+'>'+(busy?esc(t('pv.connectivity.running', 'Check in progress')):esc(t('pv.connectivity.check', 'Check now')))+'</button></div>';
+    const info=q('local-check-info');
+    const pair=(title,value)=>pvRow(esc(title),'','<span style="font-variant-numeric:tabular-nums">'+esc(value)+'</span>');
+    const showHttp=n.http===true || n.http===false || busy || retrying || waiting;
+    const diagnostics=pvRow(esc(t('pv.connectivity.manager', 'Network state')),local && !custom?esc(t('pv.connectivity.local', 'Glasshouse answered locally. This result does not confirm internet access.')):'',badge(n.state?n.state.toUpperCase():t('pv.connectivity.unknown', 'No data'),n.state==='ready'?'warn':n.state==='online'?'good':'idle'))
+      +(showHttp?pair(t('pv.connectivity.http', 'webOS HTTP check'),busy?t('pv.connectivity.pending', 'In progress…'):retrying?t('pv.connectivity.retry', 'Retrying'):waiting?t('pv.connectivity.pending', 'In progress…'):n.http===true?t('pv.connectivity.passed', 'Passed'):t('pv.connectivity.failed', 'Failed')):'');
+    const extra=!st.enabled?'':pair(
+      custom?t('pv.customCheck.https', 'HTTPS response'):t('pv.customCheck.localHttp', 'HTTP response · Glasshouse'),
+      busy || st.probing?t('pv.connectivity.pending', 'In progress…'):
+      custom?urlMessage(st.result) || (waiting?t('pv.customCheck.checking', 'Checking URL…'):'—'):
+      st.last?t('pv.customCheck.localOk', 'HTTP 200 · Local response'):
+      retrying?t('pv.connectivity.retry', 'Retrying'):
+      waiting?t('pv.connectivity.pending', 'In progress…'):
+      dnsStandby?t('pv.connectivity.dnsNotRequested', 'Not requested (DNS check only)'):
+      t('pv.customCheck.noLocal', 'No request yet'));
+    refreshConnectionDetails();
+    if(info._lastHtml!==diagnostics+extra) {info.innerHTML=diagnostics+extra;info._lastHtml=diagnostics+extra;}
+    if(row._lastLocalHtml!==html || write) {
+      const focused=[btn].find(b=>b && document.activeElement===b);
+      row.innerHTML=html;
+      row._lastLocalHtml=html;
+      if(focused) q(focused.id).focus({preventScroll:true});
+    }
+    schedule(waiting ? 1000 : busy || background || write || (st.enabled && !st.last) ? 3000 : 10000);
+  } catch(e) {
+    if(id===localCheckRequest) {
+      if(customWrite) customResult({reason:'connect'});
+      if(write && !force) selectPending(previous);
+      allCards.forEach(b=>b.disabled=true);
+      row._lastLocalHtml=null;
+      const info=q('local-check-info');
+      const warning=q('local-check-dns-warning');
+      if(warning) warning.hidden=true;
+      info.textContent=t('pv.connectivity.stale', 'No current data.');info._lastHtml=null;
+      row.textContent=force?t('pv.connectivity.checkError', 'Could not start the check.'):write?t('pv.connectivity.modeError', 'Could not change the mode.'):t('pv.connectivity.readError', 'Could not read the connection status.');
+      schedule(10000);
+    }
+  }
+  function schedule(ms) {
+    localCheckTimer=setTimeout(()=>{
+      if (!box.open || !box.getClientRects().length) return;
+      if (document.hidden) schedule(10000);
+      else loadLocalCheck();
+    },ms);
+  }
+}
+
 async function loadPrivacy() {
   try {
     const r = await fetch(api('/api/privacy'), { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
-    renderSimple(d);
     renderLgSettings(d.lgSettings || []);
 
     /* The heading is what this section is about; the description explains it
@@ -143,6 +535,7 @@ async function loadPrivacy() {
       ad.stopped ? `<span class="pill good">${esc(t('pv.notRunning', 'Not running'))}</span>`
             : !adOk ? `<span class="pill idle">${esc(t('pv.notReadable', 'Not readable'))}</span>`
             : `<span class="pill ${ad.present ? 'warn' : 'good'}">${esc(ad.present ? t('pv.adid.assigned', 'Assigned') : t('pv.adid.noneShort', 'None'))}</span>`);
+    q('pv-adid-cur').textContent = q('pv-adid').querySelector('.pill').textContent;
     q('pv-lmt').innerHTML = pvRow(
       esc(ad.limitTrackingLabel || t('pv.lmt', 'Limit ad tracking')),
       esc(lmtOk ? (ad.limitTrackingDetail || '') : t('pv.lmt.unknown', 'Read from the same call, so it is unknown here.')),
@@ -262,14 +655,17 @@ async function loadPrivacy() {
     }
     q('adblock-help').hidden = mode === 'off';
     renderCustomHosts(ab.custom, mode);
+    renderSimple(d);
   } catch (e) {
-    q('pv-live').innerHTML = `<div class="d">${esc(t('pv.failed', 'Could not load privacy information \u2014 {error}', { error: e.message }))}</div>`;
+    q('ps').hidden = true;
+    q('ps-error').textContent = t('pv.failed', 'Could not load privacy information \u2014 {error}', { error: e.message });
+    q('ps-error').hidden = false;
+    q('pv-live').textContent = '';
   }
 }
 
 function renderAdBlockPreview(mode) {
-  const tv = '<rect x="14" y="25" width="36" height="24" rx="2.5" fill="none" stroke="rgba(255,255,255,.82)" stroke-width="1.6"/>' +
-    '<path d="M26 49v5M38 49v5M21 54h22" stroke="rgba(255,255,255,.52)" stroke-width="1.6" stroke-linecap="round"/>';
+  const tv = privacyPreviewTV();
   let paths;
   if (mode === 'off') {
     paths = '<path d="M50 32h74" stroke="rgba(255,176,79,.8)" stroke-width="1.6" stroke-dasharray="3 2.5"/>' +
@@ -297,55 +693,26 @@ function renderAdBlockPreview(mode) {
 
 function renderAdBlockCards(mode) {
   const tiers = [
-    {
-      id: 'off',
-      title: t('common.off', 'Off'),
-      sub: t('pv.adblock.off.detail', 'Nothing is blocked. LG\u2019s advertising and telemetry addresses work as normal.'),
-      rows: [
-        [t('pv.adblock.row.ads', 'Home ads & ACR'), t('pv.adblock.state.allowed', 'Allowed'), 'muted'],
-        [t('pv.adblock.row.diag', 'Diagnostics & logs'), t('pv.adblock.state.allowed', 'Allowed'), 'muted'],
-        [t('pv.adblock.row.lg', 'Store, ThinQ & Channels'), t('pv.adblock.state.works', 'Works'), 'good']
-      ]
-    },
-    {
-      id: 'ads',
-      title: t('pv.adblock.ads', 'Ads & telemetry'),
-      sub: t('pv.adblock.ads.detail', 'Blocks advertising, tracking and diagnostics addresses. LG\'s app store and software updates still work.'),
-      rows: [
-        [t('pv.adblock.row.ads', 'Home ads & ACR'), t('pv.adblock.state.blocked', 'Blocked'), 'good'],
-        [t('pv.adblock.row.diag', 'Diagnostics & logs'), t('pv.adblock.state.blocked', 'Blocked'), 'good'],
-        [t('pv.adblock.row.lg', 'Store, ThinQ & Channels'), t('pv.adblock.state.works', 'Works'), 'good']
-      ]
-    },
-    {
-      id: 'full',
-      title: t('pv.adblock.full', 'Everything'),
-      sub: t('pv.adblock.full.detail', 'Also blocks LG\'s platform services, so the LG ThinQ app can no longer control the TV, and the app store, software updates and LG Channels may stop working.'),
-      rows: [
-        [t('pv.adblock.row.ads', 'Home ads & ACR'), t('pv.adblock.state.blocked', 'Blocked'), 'good'],
-        [t('pv.adblock.row.diag', 'Diagnostics & logs'), t('pv.adblock.state.blocked', 'Blocked'), 'good'],
-        [t('pv.adblock.row.lg', 'Store, ThinQ & Channels'), t('pv.adblock.state.blocked', 'Blocked'), 'warn']
-      ]
-    }
+    ['off', t('common.off', 'Off'), t('pv.adblock.off.short', 'Allows connections to LG’s ad and tracking servers.')],
+    ['ads', t('pv.adblock.ads', 'Ads & telemetry'), t('pv.adblock.ads.short', 'Blocks ads, tracking and diagnostics. The LG Store and ThinQ keep working.')],
+    ['full', t('pv.adblock.full', 'Everything'), t('pv.adblock.full.short', 'Also blocks LG services. ThinQ stops working and software updates may fail.')]
   ];
-  const badge = t('ss.inUse', 'In use');
-  tiers.forEach(tier => {
-    const btn = q('ab-' + tier.id);
-    if (!btn) return;
-    const active = mode === tier.id;
-    btn.className = 'hm-card' + (active ? (tier.id === 'full' ? ' on ab-warn' : ' on') : '');
-    btn.setAttribute('aria-pressed', String(active));
-    const ledger = tier.rows.map(r => `<span class="ab-lrow"><span>${esc(r[0])}</span><span class="ab-lval ${r[2]}">${esc(r[1])}</span></span>`).join('');
-    btn.innerHTML = `<span class="hm-screen">
-        ${renderAdBlockPreview(tier.id)}
-        <span class="hm-badge"${active ? '' : ' hidden'}>${esc(badge)}</span>
-      </span>
-      <span class="hm-meta">
-        <span class="hm-name">${esc(tier.title)}</span>
-        <span class="hm-sub">${esc(tier.sub)}</span>
-        <span class="ab-ledger">${ledger}</span>
-      </span>`;
-  });
+  for (const [id, name, desc] of tiers) {
+    const btn = q('ab-' + id);
+    setPickCard(btn, { picture: renderAdBlockPreview(id), on: mode === id, warn: id === 'full', disabled: btn.disabled, name, desc });
+  }
+  const allowed = t('pv.adblock.state.allowed', 'Allowed'), blocked = t('pv.adblock.state.blocked', 'Blocked');
+  const works = t('pv.adblock.state.works', 'Works');
+  const rows = [
+    [t('pv.adblock.row.ads', 'Home ads & ACR'), allowed, blocked, blocked],
+    [t('pv.adblock.row.diag', 'Diagnostics & logs'), allowed, blocked, blocked],
+    [t('pv.adblock.row.lg', 'Store, ThinQ & Channels'), works, works, blocked]
+  ];
+  q('ab-table').innerHTML = '<thead><tr><td></td>' +
+    tiers.map(([id, name]) => `<th scope="col"${mode === id ? ' aria-current="true"' : ''}>${esc(name)}</th>`).join('') +
+    '</tr></thead><tbody>' + rows.map(([label, off, ads, full], i) =>
+      `<tr><th scope="row">${esc(label)}</th><td>${esc(off)}</td><td>${esc(ads)}</td>` +
+      `<td${i === 2 ? ' class="warn"' : ''}>${esc(full)}</td></tr>`).join('') + '</tbody>';
 }
 
 /*

@@ -4,7 +4,7 @@
 let cfgPasswordSet = false;
 let cfgTls = false;
 let cfgVerify = false;
-let cfgHaEnabled = true;
+let cfgHaEnabled = false;
 let cfgHaUrl = '';
 let cfgHaTokenSet = false;
 let cfgHaWritable = true;
@@ -37,10 +37,14 @@ function cfgToggle(id) {
 // The switch is part of the form, so it means nothing until the save restarts
 // the server. Saying so beats a switch that looks like it has already acted.
 function cfgSyncEnabled() {
-  const on = q('cfg-enabled').classList.contains('on');
+  const btn = q('cfg-enabled');
+  const on = btn.classList.contains('on');
+  // The 'on' class is the switch's state, kept through the pill's restyling.
+  btn.className = 'pill pill-toggle ' + (on ? 'good on' : 'idle');
+  btn.textContent = on ? t('common.on', 'On') : t('common.off', 'Off');
   q('cfg-enabled-note').textContent = on
-    ? t('mqtt.enabled.on', 'The TV publishes telemetry and accepts commands over MQTT.')
-    : t('mqtt.enabled.off', 'Nothing is published. The dashboard is unaffected.');
+    ? t('mqtt.use.on', 'Home Assistant sees the TV and can send it commands.')
+    : t('mqtt.use.off', 'Home Assistant does not see the TV. Nothing else is affected.');
 }
 
 // Certificate verification is meaningless without TLS, so it follows it.
@@ -49,12 +53,12 @@ function cfgSyncTls() {
   const verOn = !!cfgVerify;
   updateToggle('cfg-tls', {
     cls: tlsOn ? 'good' : 'idle',
-    label: tlsOn ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled'),
+    label: tlsOn ? t('common.on', 'On') : t('common.off', 'Off'),
     on: tlsOn
   });
   updateToggle('cfg-verify', {
     cls: tlsOn && verOn ? 'good' : 'idle',
-    label: verOn ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled'),
+    label: verOn ? t('common.on', 'On') : t('common.off', 'Off'),
     on: verOn,
     disabled: !tlsOn
   });
@@ -94,7 +98,7 @@ function formatMqttLinkMetric(st, isEnabled) {
   if (st.state === 'connected') {
     let metric = t('mqtt.net.reachable', 'Reachable');
     if (st.latencyMs != null) metric += ' · ' + t('mqtt.net.latency', '{ms} ms', { ms: st.latencyMs });
-    if (st.lastPublishMs != null) metric += ' · ' + t('mqtt.net.pubAge', 'pub {age}', { age: cfgAge(st.lastPublishMs) });
+    if (st.lastPublishMs != null) metric += ' · ' + t('mqtt.net.sentAge', 'sent {age}', { age: cfgAge(st.lastPublishMs) });
     return { text: metric, title: '' };
   }
   if (st.state === 'connecting') {
@@ -137,7 +141,7 @@ function renderMqttTvNode(isEnabled) {
 function renderMqttBrokerNode(st, isEnabled) {
   const brokerText = resolveBrokerAddress(st);
   const nameEl = q('mqtt-node-broker-name');
-  if (nameEl) nameEl.textContent = t('mqtt.net.server', 'MQTT server');
+  if (nameEl) nameEl.textContent = t('mqtt.net.broker', 'MQTT broker');
   const subEl = q('mqtt-node-broker-sub');
   if (subEl) {
     subEl.textContent = brokerText || t('mqtt.net.noBroker', 'No broker configured');
@@ -170,6 +174,7 @@ function renderMqttTopology(st) {
   if (netEl) {
     netEl.classList.toggle('off', !isEnabled);
     netEl.classList.toggle('error', isErr);
+    netEl.classList.toggle('on', isEnabled && st.state === 'connected');
   }
 
   renderMqttTvNode(isEnabled);
@@ -183,6 +188,70 @@ function renderMqttTopology(st) {
   updateMqttPublishPulse(st, isEnabled);
 
   renderMqttBrokerNode(st, isEnabled);
+  renderMqttGoal(st, isEnabled);
+}
+
+/*
+ * The two cards at the top of the tab, each saying how its half stands, and
+ * the line that takes the place of a half's connection fields once it works.
+ * The fields come back with Change connection, or by themselves on an error.
+ */
+const haEditing = { ha: false, mqtt: false };
+
+function haGoTo(id) {
+  const el = q(id);
+  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
+}
+
+function haShowForm(which) {
+  haEditing[which] = true;
+  if (which === 'ha') renderHaStatus(null);
+  else renderMqttTopology(cfgLastStatus);
+  const first = q(which === 'ha' ? 'cfg-ha-url' : 'cfg-host');
+  if (first && first.focus) first.focus();
+}
+
+function setGoal(prefix, dot, text, configured) {
+  const path = q(prefix + '-path');
+  if (path && path.className !== dot) path.className = dot;
+  const d = q(prefix + '-goal-dot');
+  if (d) d.className = 'mqtt-dot ' + dot;
+  const tx = q(prefix + '-goal-txt');
+  if (tx) tx.textContent = text;
+  const b = q(prefix + '-goal-btn');
+  if (b) b.textContent = configured ? t('ha.goal.settings', 'Settings') : t('ha.goal.setUp', 'Set up');
+}
+
+// Saved settings, as loadSettings last read them: the switch on the page means nothing until saved.
+let cfgMqttSaved = { enabled: false, host: '' };
+
+function renderMqttGoal(st, isEnabled) {
+  const saved = cfgMqttSaved.enabled && !!cfgMqttSaved.host;
+  const state = st && st.state;
+  if (!saved) setGoal('mqtt', 'idle', cfgMqttSaved.host ? t('ha.goal.off', 'Turned off') : t('ha.goal.notSet', 'Not set up'), !!cfgMqttSaved.host);
+  else if (state === 'connected') setGoal('mqtt', 'good', t('mqtt.state.connected', 'Connected'), true);
+  else if (state === 'error') setGoal('mqtt', 'bad', t('ha.goal.brokerError', 'Cannot reach the broker'), true);
+  else setGoal('mqtt', 'warn', t('mqtt.state.connecting', 'Connecting'), true);
+
+  const works = saved && isEnabled && state === 'connected' && !haEditing.mqtt;
+  const done = q('mqtt-done'), form = q('mqtt-form');
+  if (done) done.hidden = !works;
+  if (form) form.hidden = works;
+  const tryEl = q('mqtt-try');
+  if (tryEl) tryEl.hidden = !works;
+  const camNote = q('mqtt-try-cam-note');
+  if (camNote) {
+    const haSet = !!(cfgHaUrl && cfgHaTokenSet);
+    camNote.hidden = haSet;
+    camNote.textContent = haSet ? '' : t('mqtt.try.camera.needsHa', 'Needs Connect to Home Assistant above, which the picture comes through.');
+  }
+  const msgEl = q('mqtt-done-msg');
+  if (msgEl && works) {
+    msgEl.textContent = t('mqtt.done.connected', 'Connected to the broker at {broker}. Home Assistant finds the TV as {name}.', {
+      broker: resolveBrokerAddress(st) || cfgMqttSaved.host,
+      name: (cfgDevice && cfgDevice.name) || 'LG webOS TV'
+    });
+  }
 }
 
 function renderCfgStatus(st) {
@@ -210,15 +279,110 @@ async function refreshCfgStatus() {
   } catch (e) { /* a restart drops this; the next poll picks it up */ }
 }
 
+// Step 3's Connect saves the same form, so while it does, its own line says how it goes.
+let mqttConnecting = false;
+
 function cfgMsg(text, kind) {
-  const el = q('cfg-msg');
-  el.textContent = text;
+  const el = q(mqttConnecting ? 'mqtt-connect-msg' : 'cfg-msg');
+  el.textContent = sentence(text);
   el.className = 'cfg-msg' + (kind ? ' ' + kind : '');
 }
 
-let cfgEntities = { controls: true, oled: true, video: true, system: true, diagnostics: true, disabled: [] };
+// Step 3 of the broker's steps: switch the bridge on and save, as the switch and Save & restart would.
+function mqttConnect() {
+  const host = q('cfg-host');
+  if (!host.value.trim()) {
+    mqttConnecting = true;
+    cfgMsg(t('mqtt.step.needHost', 'Type the broker address in step 2 first.'), 'bad');
+    mqttConnecting = false;
+    if (host.focus) host.focus();
+    return;
+  }
+  q('cfg-enabled').classList.add('on');
+  cfgSyncEnabled();
+  mqttConnecting = true;
+  saveSettings().finally(function () { mqttConnecting = false; });
+}
+
+/*
+ * The Home Assistant steps: each number turns green once its step is done, and
+ * step 2's link opens the token page of the address typed in step 1.
+ */
+function haTypedUrl() {
+  const el = q('cfg-ha-url');
+  const v = (el && el.value ? el.value : '').trim();
+  if (!/^https?:\/\//i.test(v)) return '';
+  try {
+    const u = new URL(v);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return (u.origin + u.pathname).replace(/\/+$/, '');
+  } catch (e) {
+    return '';
+  }
+}
+
+function renderHaSteps() {
+  const base = haTypedUrl();
+  const tok = q('cfg-ha-token');
+  const s1 = q('ha-step-url');
+  if (s1) s1.classList.toggle('done', !!base);
+  const s2 = q('ha-step-token');
+  if (s2) s2.classList.toggle('done', !!((tok && tok.value.trim()) || cfgHaTokenSet));
+  const a = q('ha-token-link');
+  if (a) {
+    a.href = base ? new URL('profile/security', base + '/').href : '#';
+    if (a.setAttribute) a.setAttribute('aria-disabled', base ? 'false' : 'true');
+    a.classList.toggle('disabled', !base);
+  }
+  const note = q('ha-token-link-note');
+  if (note) note.textContent = base ? '' : t('ha.tokenLink.needsUrl', 'Type the address in step 1 first.');
+}
+
+function haTokenLinkClick(e) {
+  if (haTypedUrl()) return true;
+  if (e && e.preventDefault) e.preventDefault();
+  return false;
+}
+
+// With Mosquitto the broker runs on Home Assistant's own machine, so an empty
+// broker address takes Home Assistant's host until one is typed.
+function haHostOf(url) {
+  const m = /^https?:\/\/(?:[^@\/\s]*@)?(\[[^\]]+\]|[^\/:?#\s]+)/i.exec((url || '').trim());
+  return m ? m[1] : '';
+}
+
+function showBrokerHostFrom(on) {
+  const how = q('cfg-host-hint'), from = q('cfg-host-from');
+  if (how) how.hidden = on;
+  if (from) {
+    from.hidden = !on;
+    from.textContent = on
+      ? t('mqtt.host.fromHa', "Filled in from your Home Assistant's address. Change it if your broker is somewhere else.")
+      : '';
+  }
+}
+
+function prefillBrokerHost() {
+  const el = q('cfg-host');
+  if (!el || (el.value && !el._auto)) return;
+  const urlEl = q('cfg-ha-url');
+  const host = haHostOf(urlEl && urlEl.value ? urlEl.value : cfgHaUrl);
+  if (el.value === host && !!el._auto === !!host) return;
+  el.value = host;
+  el._auto = !!host;
+  showBrokerHostFrom(!!host);
+  renderMqttTopology(cfgLastStatus);
+}
+
+let cfgEntities = { controls: true, oled: true, video: true, system: true, diagnostics: true,
+  picture_settings: false, sound_settings: false, input_settings: false, other_settings: false, disabled: [] };
 let cfgCatalogue = [];
 let cfgCategories = [];
+
+// Whether a category's toggle is on: the new settings categories start off.
+function cfgCatOn(cat) {
+  return cat.offByDefault ? cfgEntities[cat.id] === true : cfgEntities[cat.id] !== false;
+}
 
 function renderEntitiesUI() {
   const container = q('cfg-ents');
@@ -232,7 +396,7 @@ function renderEntitiesUI() {
   for (const cat of cfgCategories) {
     const catEnts = cfgCatalogue.filter(e => e.cat === cat.id);
     const count = catEnts.length;
-    const catOn = cfgEntities[cat.id] !== false;
+    const catOn = cfgCatOn(cat);
     let activeInCat = 0;
     if (catOn) {
       for (const e of catEnts) {
@@ -250,7 +414,7 @@ function renderEntitiesUI() {
         ${renderToggle({
           id: 'cfg-cat-' + cat.id,
           cls: catOn ? 'good' : 'idle',
-          label: catOn ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled'),
+          label: catOn ? t('common.on', 'On') : t('common.off', 'Off'),
           onclick: "cfgToggleCat('" + cat.id + "')"
         })}
       </div>`;
@@ -263,7 +427,7 @@ function renderEntitiesUI() {
     for (const cat of cfgCategories) {
       const catEnts = cfgCatalogue.filter(e => e.cat === cat.id);
       if (!catEnts.length) continue;
-      const catOn = cfgEntities[cat.id] !== false;
+      const catOn = cfgCatOn(cat);
       subHtml += `<div class="pv-g" style="margin-top:16px"><span>${esc(cat.name)}</span></div>`;
       subHtml += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:4px 12px;margin-top:8px">`;
       for (const e of catEnts) {
@@ -291,7 +455,7 @@ let cfgIcons = false;
 function renderCfgIcons() {
   updateToggle('cfg-icons', {
     cls: cfgIcons ? 'good' : 'idle',
-    label: cfgIcons ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled')
+    label: cfgIcons ? t('common.on', 'On') : t('common.off', 'Off')
   });
 }
 
@@ -306,7 +470,7 @@ let cfgMediaPlayer = false;
 function renderCfgMediaPlayer() {
   updateToggle('cfg-mediaplayer', {
     cls: cfgMediaPlayer ? 'good' : 'idle',
-    label: cfgMediaPlayer ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled')
+    label: cfgMediaPlayer ? t('common.on', 'On') : t('common.off', 'Off')
   });
 }
 
@@ -316,7 +480,8 @@ function cfgToggleMediaPlayer() {
 }
 
 function cfgToggleCat(catId) {
-  cfgEntities[catId] = !(cfgEntities[catId] !== false);
+  const cat = cfgCategories.filter(c => c.id === catId)[0] || {};
+  cfgEntities[catId] = !(cat.offByDefault ? cfgEntities[catId] === true : cfgEntities[catId] !== false);
   renderEntitiesUI();
 }
 
@@ -334,7 +499,144 @@ function cfgToggleEnt(cb) {
   renderEntitiesUI();
 }
 
+/*
+ * Try it: Send a test publishes to the TV's own command topic through the
+ * broker (/api/mqtt/try), so it arrives as one from Home Assistant would.
+ * Copy automation copies one for Home Assistant, with this TV's topic prefix
+ * and entity IDs in it, and shows it under the cards to copy by hand.
+ */
+async function mqttTry(kind) {
+  const m = q('mqtt-try-msg');
+  const btn = q('mqtt-try-' + kind);
+  m.className = 'cfg-msg ha-try-msg';
+  m.textContent = t('mqtt.try.sending', 'Sending...');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch(api('/api/mqtt/try'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: kind })
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      m.className = 'cfg-msg ha-try-msg bad';
+      m.textContent = j.error || t('mqtt.try.failed', 'Could not send it.');
+      return;
+    }
+    m.className = 'cfg-msg ha-try-msg good';
+    m.textContent = kind === 'ask'
+      ? t('mqtt.try.sentAsk', 'Sent. Look at the TV and answer it with the remote; Home Assistant gets the answer.')
+      : t('mqtt.try.sentNotify', 'Sent. Look at the TV.');
+  } catch (e) {
+    m.className = 'cfg-msg ha-try-msg bad';
+    m.textContent = e.message;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// Home Assistant suggests entity IDs from the device ID, as lib/ha.js's defaultEntityId.
+function mqttEntityPrefix() {
+  const id = (q('cfg-devid').value || 'lg_tv').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  return id ? id + '_' : '';
+}
+
+function mqttAutomationYaml(kind) {
+  const pfx = (q('cfg-prefix').value || 'lgtv').trim();
+  const dev = mqttEntityPrefix();
+  if (kind === 'notify') {
+    return [
+      'alias: "Washing machine done, on the TV"',
+      'triggers:',
+      '  - trigger: state',
+      '    entity_id: binary_sensor.washing_machine_running  # yours',
+      '    to: "off"',
+      'actions:',
+      '  - action: mqtt.publish',
+      '    data:',
+      '      topic: ' + pfx + '/command/notify',
+      '      payload: "The washing machine is done"'
+    ].join('\n');
+  }
+  if (kind === 'ask') {
+    return [
+      'alias: "Dim the lights for the film?"',
+      'triggers:',
+      '  - trigger: state',
+      '    entity_id: media_player.apple_tv  # yours',
+      '    to: playing',
+      'actions:',
+      '  - action: mqtt.publish',
+      '    data:',
+      '      topic: ' + pfx + '/command/ask',
+      '      payload: >-',
+      "        {{ {'id': 'film', 'title': 'Dim the lights for the film?', 'timeout': 30} | to_json }}",
+      '  - wait_for_trigger:',
+      '      - trigger: state',
+      '        entity_id: event.' + dev + 'question_answer',
+      '    timeout: "00:00:40"',
+      '  - condition: template',
+      '    value_template: >-',
+      "      {{ wait.trigger is not none and wait.trigger.to_state.attributes.id == 'film'",
+      "         and wait.trigger.to_state.attributes.choice == 'yes' }}",
+      '  - action: light.turn_on',
+      '    target:',
+      '      entity_id: light.living_room  # yours',
+      '    data:',
+      '      brightness_pct: 20'
+    ].join('\n');
+  }
+  return [
+    'alias: "Doorbell on the TV"',
+    'triggers:',
+    '  - trigger: state',
+    '    entity_id: event.front_doorbell  # yours',
+    'actions:',
+    '  # yours: camera.front_doorbell in the payload',
+    '  - action: mqtt.publish',
+    '    data:',
+    '      topic: ' + pfx + '/command/haCamera',
+    '      payload: >-',
+    "        {{ {'id': 'doorbell', 'title': 'Someone is at the door',",
+    "            'camera': 'camera.front_doorbell',",
+    "            'options': [{'id': 'unlock', 'label': 'Unlock'}, {'id': 'dismiss', 'label': 'Dismiss'}],",
+    "            'focus': 1, 'timeout': 30} | to_json }}",
+    '  - wait_for_trigger:',
+    '      - trigger: state',
+    '        entity_id: event.' + dev + 'camera_answer',
+    '    timeout: "00:00:35"',
+    '  - condition: template',
+    '    value_template: >-',
+    "      {{ wait.trigger is not none and wait.trigger.to_state.attributes.id == 'doorbell'",
+    "         and wait.trigger.to_state.attributes.choice == 'unlock' }}",
+    '  - action: lock.unlock',
+    '    target:',
+    '      entity_id: lock.front_door  # yours'
+  ].join('\n');
+}
+
+function mqttCopyAutomation(kind) {
+  const yaml = mqttAutomationYaml(kind);
+  const pre = q('mqtt-try-yaml');
+  pre.textContent = yaml;
+  pre.hidden = false;
+  const m = q('mqtt-try-msg');
+  const said = function (ok) {
+    m.className = 'cfg-msg ha-try-msg' + (ok ? ' good' : '');
+    m.textContent = ok
+      ? t('mqtt.try.copied', 'Copied. In Home Assistant, add an automation, choose Edit in YAML, paste it, and change the entities marked # yours to your own.')
+      : t('mqtt.try.copyHand', 'Select the automation below and copy it.');
+  };
+  if (typeof copyToClipboard === 'function') copyToClipboard(yaml).then(function () { said(true); }, function () { said(false); });
+  else said(false);
+}
+
 async function loadSettings(keepMsg) {
+  // After a restart, messages go back under Save & restart.
+  if (mqttConnecting) {
+    mqttConnecting = false;
+    const cm = q('mqtt-connect-msg');
+    if (cm) cm.textContent = '';
+  }
   try {
     const r = await fetch(api('/api/settings'));
     const j = await r.json();
@@ -342,7 +644,10 @@ async function loadSettings(keepMsg) {
     if (j.status) renderCfgStatus(j.status);
     const m = j.mqtt, d = j.device;
     cfgDevice = d;
+    haEditing.mqtt = false;
     q('cfg-host').value = m.host;
+    q('cfg-host')._auto = false;
+    showBrokerHostFrom(false);
     q('cfg-port').value = m.port == null ? '' : m.port;
     q('cfg-user').value = m.username;
     q('cfg-pass').value = '';
@@ -353,8 +658,10 @@ async function loadSettings(keepMsg) {
     q('cfg-prefix').value = m.topicPrefix;
     q('cfg-disc').value = m.discoveryPrefix;
     q('cfg-devid').value = d.id;
-    q('cfg-interval').value = m.telemetryIntervalMs;
+    // Shown in seconds; config.json keeps milliseconds.
+    q('cfg-interval').value = m.telemetryIntervalMs ? Math.round(m.telemetryIntervalMs / 1000) : '';
     q('cfg-enabled').classList.toggle('on', m.enabled);
+    cfgMqttSaved = { enabled: !!m.enabled, host: m.host || '' };
     cfgSyncEnabled();
     cfgIcons = !!j.iconServer;
     renderCfgIcons();
@@ -365,7 +672,7 @@ async function loadSettings(keepMsg) {
     cfgSyncTls();
 
     const ha = j.homeAssistant || {};
-    cfgHaEnabled = ha.enabled !== false;
+    cfgHaEnabled = ha.enabled === true;
     cfgHaUrl = ha.url || '';
     cfgHaTokenSet = !!ha.tokenSet;
     cfgHaWritable = !!j.writable;
@@ -380,16 +687,24 @@ async function loadSettings(keepMsg) {
       if (!haUrlInput._haBound) {
         haUrlInput._haBound = true;
         haUrlInput.addEventListener('input', renderHaVerifyToggle);
+        haUrlInput.addEventListener('input', renderHaSteps);
+        haUrlInput.addEventListener('input', prefillBrokerHost);
       }
     }
     const haTokenInput = q('cfg-ha-token');
-    if (haTokenInput) haTokenInput.value = '';
+    if (haTokenInput) {
+      haTokenInput.value = '';
+      if (!haTokenInput._haBound) {
+        haTokenInput._haBound = true;
+        haTokenInput.addEventListener('input', renderHaSteps);
+      }
+    }
     const haTokenHint = q('cfg-ha-token-hint');
     if (haTokenHint) {
-      haTokenHint.textContent = cfgHaTokenSet
-        ? t('ha.token.set', 'A token is set. Leave blank to keep it.')
-        : t('ha.token.hint', 'From your Home Assistant profile → Long-Lived Access Tokens.');
+      haTokenHint.textContent = cfgHaTokenSet ? t('ha.token.set', 'A token is set. Leave blank to keep it.') : '';
     }
+    renderHaSteps();
+    if (!m.host) prefillBrokerHost();
     const haSaveBtn = q('cfg-ha-save-btn');
     if (haSaveBtn) haSaveBtn.disabled = !j.writable;
     const haToggleBtn = q('cfg-ha-enabled');
@@ -402,6 +717,7 @@ async function loadSettings(keepMsg) {
       checkHaStatus(false);
     }
     if (typeof loadHaBar === 'function') loadHaBar();
+    if (typeof loadHaVoice === 'function') loadHaVoice();
 
     if (m.entities) cfgEntities = m.entities;
     if (m.categories) cfgCategories = m.categories;
@@ -414,11 +730,17 @@ async function loadSettings(keepMsg) {
       if (input && !input._mqttBound) {
         input._mqttBound = true;
         input.addEventListener('input', () => {
+          if (id === 'cfg-host' && input._auto) { input._auto = false; showBrokerHostFrom(false); }
           renderMqttTopology(cfgLastStatus);
         });
       }
     });
 
+    const connectBtn = q('mqtt-connect-btn');
+    if (connectBtn) {
+      connectBtn.disabled = !j.writable;
+      connectBtn.classList.remove('busy');
+    }
     const saveBtn = q('cfg-save-btn');
     if (saveBtn) {
       saveBtn.disabled = !j.writable;
@@ -432,27 +754,35 @@ async function loadSettings(keepMsg) {
   } catch (e) { cfgMsg(e.message, 'bad'); }
 }
 
+// The interval field is in seconds; a blank one keeps the default.
+function cfgIntervalMs(v) {
+  const sec = parseFloat(v);
+  return sec > 0 ? Math.round(sec * 1000) : 10000;
+}
+
 async function saveSettings() {
+  const enabled = q('cfg-enabled').classList.contains('on');
+  const hostEl = q('cfg-host');
   const body = {
     mqtt: {
-      enabled: q('cfg-enabled').classList.contains('on'),
-      host: q('cfg-host').value,
+      enabled: enabled,
+      // A broker address only filled in from Home Assistant's is not saved while the bridge stays off.
+      host: hostEl._auto && !enabled ? cfgMqttSaved.host : hostEl.value,
       port: q('cfg-port').value === '' ? null : q('cfg-port').value,
       tls: cfgTls,
       tlsRejectUnauthorized: cfgVerify,
       username: q('cfg-user').value,
       topicPrefix: q('cfg-prefix').value,
       discoveryPrefix: q('cfg-disc').value,
-      telemetryIntervalMs: q('cfg-interval').value || 10000,
+      telemetryIntervalMs: cfgIntervalMs(q('cfg-interval').value),
       universalMediaPlayer: cfgMediaPlayer,
-      entities: {
-        controls: cfgEntities.controls !== false,
-        oled: cfgEntities.oled !== false,
-        video: cfgEntities.video !== false,
-        system: cfgEntities.system !== false,
-        diagnostics: cfgEntities.diagnostics !== false,
-        disabled: cfgEntities.disabled || []
-      }
+      entities: (function () {
+        // Every category the server knows: the new settings ones start off, the rest on.
+        const ents = {};
+        for (const c of cfgCategories) ents[c.id] = cfgCatOn(c);
+        ents.disabled = cfgEntities.disabled || [];
+        return ents;
+      })()
     },
     device: { id: q('cfg-devid').value },
     iconServer: cfgIcons
@@ -470,7 +800,7 @@ async function saveSettings() {
     if (haToken !== '') body.homeAssistant.token = haToken;
   }
 
-  const saveBtn = q('cfg-save-btn');
+  const saveBtn = q(mqttConnecting ? 'mqtt-connect-btn' : 'cfg-save-btn');
   if (saveBtn) { saveBtn.disabled = true; saveBtn.classList.add('busy'); }
   cfgMsg(t('mqtt.saving', 'Saving...'));
   try {
@@ -503,7 +833,13 @@ function openHaSettings() {
 function renderHaEnabledToggle() {
   const btn = q('cfg-ha-enabled');
   const note = q('cfg-ha-enabled-note');
-  if (btn) btn.classList.toggle('on', cfgHaEnabled);
+  if (btn) {
+    updateToggle(btn, {
+      cls: cfgHaEnabled ? 'good' : 'idle',
+      label: cfgHaEnabled ? t('common.on', 'On') : t('common.off', 'Off'),
+      on: cfgHaEnabled
+    });
+  }
   if (note) {
     note.textContent = cfgHaEnabled
       ? t('ha.enabled.on', 'Glasshouse can read the Home Assistant entities chosen for its screen savers, control bar and values at a glance on Glasshouse Home.')
@@ -517,7 +853,7 @@ function renderHaVerifyToggle() {
   if (row) row.hidden = !/^https:/i.test(urlVal);
   updateToggle('cfg-ha-verify', {
     cls: cfgHaVerify ? 'good' : 'idle',
-    label: cfgHaVerify ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled'),
+    label: cfgHaVerify ? t('common.on', 'On') : t('common.off', 'Off'),
     on: cfgHaVerify,
     disabled: !cfgHaWritable
   });
@@ -537,16 +873,16 @@ function setHaFeedback(text, kind, title) {
     if (errEl) {
       errEl.hidden = false;
       if (title && title !== text && typeof esc === 'function') {
-        errEl.innerHTML = '<b>' + esc(title) + '</b>' + esc(text || '');
+        errEl.innerHTML = '<b>' + esc(title) + '</b>' + esc(sentence(text));
       } else {
-        errEl.textContent = text || '';
+        errEl.textContent = sentence(text);
       }
     }
     return;
   }
   if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
   if (msgEl) {
-    msgEl.textContent = text || '';
+    msgEl.textContent = sentence(text);
     msgEl.className = kind ? 'cfg-msg ' + kind : 'cfg-msg';
   }
 }
@@ -557,12 +893,10 @@ async function toggleHaEnabled() {
   cfgHaEnabled = next;
   renderHaEnabledToggle();
 
+  // Saved at once, set up or not: Save & restart sends Home Assistant's
+  // settings only once an address or token is there, so a switch left for it
+  // to save was lost with nothing set up, and came back On.
   const btn = q('cfg-ha-enabled');
-  if (!(cfgHaUrl && cfgHaTokenSet)) {
-    renderHaStatus(null);
-    return;
-  }
-
   if (btn) btn.disabled = true;
   setHaFeedback(t('mqtt.saving', 'Saving...'));
   try {
@@ -579,13 +913,19 @@ async function toggleHaEnabled() {
       setHaFeedback(j.error || saveErrTitle, 'bad', j.error ? saveErrTitle : '');
       return;
     }
-    cfgHaEnabled = j.enabled !== false;
+    cfgHaEnabled = j.enabled === true;
     renderHaEnabledToggle();
     if (typeof resetHaEntitiesCache === 'function') resetHaEntitiesCache();
     if (typeof loadScreensavers === 'function') loadScreensavers();
     if (typeof loadHaBar === 'function') loadHaBar();
+    if (typeof loadHaVoice === 'function') loadHaVoice();
     if (!cfgHaEnabled) {
       renderHaStatus(j.status || { state: 'disabled' });
+      setHaFeedback('');
+      return;
+    }
+    if (!(cfgHaUrl && cfgHaTokenSet)) {
+      renderHaStatus(null);
       setHaFeedback('');
       return;
     }
@@ -646,6 +986,7 @@ function renderHaStatus(statusObj) {
   if (netEl) {
     netEl.classList.toggle('off', !isOn);
     netEl.classList.toggle('error', st === 'error');
+    netEl.classList.toggle('on', st === 'connected');
   }
   const tvName = q('ha-node-tv-name');
   if (tvName) tvName.textContent = (cfgDevice && cfgDevice.name) || 'LG webOS TV';
@@ -675,6 +1016,30 @@ function renderHaStatus(statusObj) {
   if (serverDot) {
     const dot = st === 'connected' ? 'good' : st === 'error' ? 'bad' : st === 'checking' ? 'warn' : 'idle';
     serverDot.className = 'mqtt-dot ' + dot;
+  }
+  renderHaGoal(st, address);
+}
+
+function renderHaGoal(st, address) {
+  const configured = !!(cfgHaUrl && cfgHaTokenSet);
+  if (!configured) setGoal('ha', 'idle', t('ha.goal.notSet', 'Not set up'), false);
+  else if (st === 'disabled') setGoal('ha', 'idle', t('ha.goal.off', 'Turned off'), true);
+  else if (st === 'connected') setGoal('ha', 'good', t('mqtt.state.connected', 'Connected'), true);
+  else if (st === 'error') setGoal('ha', 'bad', t('ha.goal.haError', 'Cannot reach Home Assistant'), true);
+  else setGoal('ha', 'warn', t('ha.goal.checking', 'Checking'), true);
+
+  // Once it is set up and not failing, a line stands for the address and token.
+  const works = configured && st !== 'error' && !haEditing.ha;
+  const done = q('ha-done'), form = q('ha-form');
+  if (done) done.hidden = !works;
+  if (form) form.hidden = works;
+  const msgEl = q('ha-done-msg');
+  if (msgEl && works) {
+    msgEl.textContent = st === 'disabled'
+      ? t('ha.done.off', 'Turned off. The address and token for {address} are kept.', { address: address })
+      : st === 'connected'
+        ? t('ha.done.connected', 'Connected to Home Assistant at {address}.', { address: address })
+        : t('ha.done.saved', 'Set up for Home Assistant at {address}.', { address: address });
   }
 }
 
@@ -710,7 +1075,8 @@ async function saveHaSettings() {
   if (!btn) return;
   const url = q('cfg-ha-url') ? q('cfg-ha-url').value.trim() : '';
   const token = q('cfg-ha-token') ? q('cfg-ha-token').value.trim() : '';
-  const payload = { enabled: cfgHaEnabled, url: url, tlsRejectUnauthorized: cfgHaVerify };
+  const enabling = cfgHaEnabled || (!cfgHaUrl && !cfgHaTokenSet && url !== '');
+  const payload = { enabled: enabling, url: url, tlsRejectUnauthorized: cfgHaVerify };
   if (token !== '') payload.token = token;
   else if (url === '') payload.clearToken = true;
 
@@ -729,9 +1095,10 @@ async function saveHaSettings() {
       setHaFeedback(j.error || saveErrTitle, 'bad', j.error ? saveErrTitle : '');
       return;
     }
-    cfgHaEnabled = j.enabled !== false;
+    cfgHaEnabled = j.enabled === true;
     cfgHaUrl = j.url || '';
     cfgHaTokenSet = !!j.tokenSet;
+    haEditing.ha = false;
     cfgHaVerify = j.tlsRejectUnauthorized !== false;
     cfgHaSavedVerify = cfgHaVerify;
     renderHaEnabledToggle();
@@ -740,13 +1107,13 @@ async function saveHaSettings() {
     if (tokenInput) tokenInput.value = '';
     const tokenHint = q('cfg-ha-token-hint');
     if (tokenHint) {
-      tokenHint.textContent = cfgHaTokenSet
-        ? t('ha.token.set', 'A token is set. Leave blank to keep it.')
-        : t('ha.token.hint', 'From your Home Assistant profile → Long-Lived Access Tokens.');
+      tokenHint.textContent = cfgHaTokenSet ? t('ha.token.set', 'A token is set. Leave blank to keep it.') : '';
     }
+    renderHaSteps();
     if (typeof resetHaEntitiesCache === 'function') resetHaEntitiesCache();
     if (typeof loadScreensavers === 'function') loadScreensavers();
     if (typeof loadHaBar === 'function') loadHaBar();
+    if (typeof loadHaVoice === 'function') loadHaVoice();
 
     if (!j.url && !j.tokenSet) {
       renderHaStatus(null);

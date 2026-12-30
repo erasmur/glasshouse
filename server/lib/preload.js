@@ -37,6 +37,12 @@
  * same fields, so that is read where configd has none, and only
  * setPreloadPolicy is written there, at each start and switch-on as above.
  *
+ * On an OLED55B46LA (webOS 11.2.0) both answer and disagree: configd had
+ * YouTube, Netflix, LG Channels, the browser and Prime Video isEnabled false
+ * while the preload manager had them true. So an app
+ * the preload manager has enabled is offered whatever configd says, and is
+ * remembered in "live" so that switching it back enables it there again.
+ *
  * Strict ES5: runs on node 0.12.
  */
 var path = require('path');
@@ -48,11 +54,15 @@ var POLICY_URI = 'com.webos.service.preloadmanager/getPreloadPolicy';
 
 /*
  * Entries the TV relies on, never offered: Home, the inputs (HDMI, and USB-C
- * on a C5) and their guide, screen sharing, voice search and the web app
- * container. Each is under 100 MB, and switching one off risks a slow or
- * broken Home or input.
+ * on a C5) and their guide, screen sharing and the web app container. Each is
+ * under 100 MB, and switching one off risks a slow or broken Home or input.
+ *
+ * LG's Search and voice app (com.webos.app.voice, "Search") is offered: on an
+ * OLED42C24LA (webOS 9.2.2) LG loads it once at boot and it held 46 MB. With
+ * its preloading off and the app closed, Search still opened from Home, in
+ * 1.35 s rather than 0.28 s, and Home and an HDMI input opened as before.
  */
-var ESSENTIAL = /^(com\.webos\.app\.(home|livetv|livemenu|hdmi\d*|usbc\d*|miracast(-overlay)?|voice|container|inputcommon)|airplay)$/;
+var ESSENTIAL = /^(com\.webos\.app\.(home|livetv|livemenu|hdmi\d*|usbc\d*|miracast(-overlay)?|container|inputcommon)|airplay)$/;
 
 var lunaFn = null;
 var stateFile = null;
@@ -63,17 +73,19 @@ function init(opts) {
   stateFile = path.join(opts.stateDir || '/var/lib/tvweb', 'preload.json');
 }
 
-// { off: [ids the owner switched off], lg: LG's list before the first change }
+// { off: [ids the owner switched off], lg: LG's list before the first change,
+//   live: [ids of those off that only the preload manager had enabled] }
 function readState() {
   var s = util.readJson(stateFile, null);
   if (!s || typeof s !== 'object') s = {};
   if (!Array.isArray(s.off)) s.off = [];
   if (!Array.isArray(s.lg)) s.lg = null;
+  if (!Array.isArray(s.live)) s.live = [];
   return s;
 }
 
 function writeState(s) {
-  util.writeJsonAtomic(stateFile, { off: s.off, lg: s.lg });
+  util.writeJsonAtomic(stateFile, { off: s.off, lg: s.lg, live: s.live });
 }
 
 function readList(cb) {
@@ -84,6 +96,17 @@ function readList(cb) {
       var apps = p && p.returnValue && p.applications;
       cb(Array.isArray(apps) ? apps : null, 'policy');
     });
+  });
+}
+
+// The ids the preload manager itself would load now, whatever configd says.
+function readLive(cb) {
+  lunaFn(POLICY_URI, {}, function (p) {
+    var live = {};
+    ((p && p.returnValue && Array.isArray(p.applications)) ? p.applications : []).forEach(function (e) {
+      if (e && e.id && e.isEnabled === true && e.isAllowed !== false) live[e.id] = true;
+    });
+    cb(live);
   });
 }
 
@@ -138,17 +161,18 @@ function setLiveAll(changes, cb) {
  * requiredMemory, what the app takes once loaded, not its size on disk.
  * cb({ ok, supported, apps }).
  */
-function getPreload(cb) {
+function getPreload(cb, snapshot) {
   if (!lunaFn) return cb({ ok: true, supported: false, apps: [] });
   readList(function (list) {
     if (!list) return cb({ ok: true, supported: false, apps: [] });
     var state = readState();
-    lunaFn('com.webos.applicationManager/listApps', {}, function (la) {
+    readLive(function (live) {
+    util.listApps(lunaFn, snapshot, function (installed) {
      lunaFn('com.webos.applicationManager/running', {}, function (rn) {
       var loaded = {};
       ((rn && rn.running) || []).forEach(function (a) { if (a && a.id) loaded[a.id] = true; });
       var titles = {};
-      ((la && la.apps) || []).forEach(function (a) { if (a && a.id) titles[a.id] = a.title || a.id; });
+      (installed || []).forEach(function (a) { if (a && a.id) titles[a.id] = a.title || a.id; });
       var lgById = {};
       (state.lg || list).forEach(function (e) { if (e && e.id) lgById[e.id] = e; });
       var apps = [];
@@ -157,7 +181,7 @@ function getPreload(cb) {
         var lg = lgById[e.id] || e;
         var off = state.off.indexOf(e.id) !== -1;
         // One LG itself does not preload has nothing to switch off.
-        if (lg.isEnabled === false && !off) return;
+        if (lg.isEnabled === false && !off && !live[e.id]) return;
         apps.push({
           id: e.id,
           title: titles[e.id],
@@ -169,6 +193,7 @@ function getPreload(cb) {
       apps.sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1; });
       cb({ ok: true, supported: true, apps: apps });
      });
+    });
     });
   });
 }
@@ -187,6 +212,7 @@ function setPreloadOff(id, off, cb) {
     list.forEach(function (e) { if (e && e.id === id) entry = e; });
     if (!entry) return cb({ ok: false, error: msg('srv.preload.notOffered', 'This app is not offered here') });
 
+    readLive(function (live) {
     var state = readState();
     if (!state.lg) state.lg = list.map(copyEntry);
     var at = state.off.indexOf(id);
@@ -195,6 +221,12 @@ function setPreloadOff(id, off, cb) {
 
     var lgEntry = state.lg.filter(function (e) { return e && e.id === id; })[0];
     var enabled = off ? false : !(lgEntry && lgEntry.isEnabled === false);
+    // Off in configd's list but on in the preload manager: only the latter is
+    // switched back on, and configd's entry keeps LG's value.
+    var liveAt = state.live.indexOf(id);
+    if (off && lgEntry && lgEntry.isEnabled === false && live[id] && liveAt === -1) state.live.push(id);
+    var liveEnabled = enabled || (!off && (liveAt !== -1 || !!live[id]));
+    if (!off && liveAt !== -1) state.live.splice(liveAt, 1);
 
     // The current list, not the one kept: a firmware update since may have
     // added apps, which should stay.
@@ -209,10 +241,11 @@ function setPreloadOff(id, off, cb) {
       try { writeState(state); } catch (e) {
         return cb({ ok: false, error: msg('srv.preload.stateFailed', 'could not save the setting: {error}', { error: e.message }) });
       }
-      setLive(id, enabled, function () {
+      setLive(id, liveEnabled, function () {
         console.log('preload: ' + id + (off ? ' switched off' : ' back to LG\'s setting'));
         cb({ ok: true });
       });
+    });
     });
   });
 }

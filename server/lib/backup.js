@@ -9,7 +9,7 @@
  * - LG's game settings, which LG keeps per input and genre: restoring them
  *   would change whichever is current.
  * - What decides who can reach or change this server (port, host, token,
- *   allowControl and the like), so a file cannot open a TV up.
+ *   readToken, allowControl and the like), so a file cannot open a TV up.
  * - MQTT, whose topic prefix and device id must differ between TVs.
  * - The experimental switches, Glasshouse Home's among them: its layout is
  *   carried, but not whether it is on, nor the settings it would put back.
@@ -27,12 +27,14 @@ var fs = require('fs');
 var path = require('path');
 var util = require('./util');
 var screentime = require('./screentime');
+var idlePowerOff = require('./idlepoweroff');
+var browsers = require('./browsers');
 
 var msg = require('./say').msg;
 
 var FORMAT = 'glasshouse-backup';
 var VERSION = 1;
-var SECTIONS = ['promotions', 'uploads', 'sound', 'devices', 'hdmi'];
+var SECTIONS = ['promotions', 'uploads', 'sound', 'devices', 'hdmi', 'pointer', 'timers', 'accessibility', 'subtitles', 'equaliser', 'hbbtv', 'aiPicture'];
 // lgsettings.js's other sections, kept per input, genre or picture mode.
 var SECTIONS_NOT_CARRIED = ['game', 'picture'];
 
@@ -58,11 +60,14 @@ var GLASSHOUSE = {
   ntp: { server: isString, port: isPort, enabled: isBool },
   history: { enabled: isBool },
   screenGlow: { allowed: isBool },
+  savedPages: { browser: browsers.isPageBrowser },
   backup: { daily: isBool },
-  inputs: { closeBanner: isBool },
+  inputs: { closeBanner: isBool, hideBanner: isBool },
   screenTime: screentime.VALID,
+  idlePowerOff: idlePowerOff.VALID,
   prometheus: { enabled: isBool },
-  update: { check: isBool, askOnTv: isBool }
+  update: { check: isBool, askOnTv: isBool },
+  screenshots: { maxMiB: function (v) { return typeof v === 'number' && v > 0 && isFinite(v * 1024 * 1024); } }
 };
 
 /** @type {typeof import('./lgsettings')} */
@@ -360,11 +365,16 @@ function restoreHome(layout, cb) {
 function restoreGlasshouse(src, lgResult, cb) {
   var wanted = pickGlasshouse(src);
   var current = pickGlasshouse(config);
-  var patch = {}, changed = [];
+  var patch = {}, changed = [], logsLeft = false;
   for (var section in wanted) {
     for (var key in wanted[section]) {
       var now = current[section] ? current[section][key] : undefined;
       if (same(now, wanted[section][key])) continue;
+      // A file may be someone else's: it does not say where this TV's logs go, nor shows more in them.
+      if (section === 'syslog' && ((key === 'server' && wanted[section][key]) || (key === 'redact' && wanted[section][key] === false))) {
+        logsLeft = true;
+        continue;
+      }
       patch[section] = patch[section] || {};
       patch[section][key] = wanted[section][key];
       changed.push(section + '.' + key);
@@ -373,9 +383,10 @@ function restoreGlasshouse(src, lgResult, cb) {
   function done(err) {
     cb({
       ok: !err,
-      error: err ? msg('srv.backup.saveFailed', 'Could not save Glasshouse’s own settings: {error}', { error: err.message }) : undefined,
+      error: err ? msg('srv.backup.saveFailed', 'Could not save Glasshouse\u2019s own settings: {error}', { error: err.message }) : undefined,
       lg: lgResult,
       glasshouse: err ? [] : changed,
+      logsLeft: logsLeft,
       restart: !err && changed.length > 0
     });
   }

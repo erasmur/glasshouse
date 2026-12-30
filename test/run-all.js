@@ -88,23 +88,9 @@ function progressLine() {
   return '[' + elapsed + 's] ' + (runs.length - left) + '/' + runs.length + ' done; running: ' + running.join(', ');
 }
 
-/*
- * A CI job whose runner stops answering keeps no log, so what was running is
- * also written to RUN_ALL_STATUS, where present, at each start and finish:
- * the job posts it to GitHub as it changes (scripts/ci-heartbeat.sh), and the
- * last post outlives the runner.
- */
-var statusFile = process.env.RUN_ALL_STATUS || '';
-function writeStatus(line) {
-  if (!statusFile) return;
-  try { fs.writeFileSync(statusFile, line + '\n'); } catch (e) {}
-}
-
 var progressTimer = setInterval(function () {
   if (left <= 0) { clearInterval(progressTimer); return; }
-  var line = progressLine();
-  console.log(line);
-  writeStatus(line);
+  console.log(progressLine());
 }, 5000);
 if (progressTimer.unref) progressTimer.unref();
 
@@ -131,7 +117,6 @@ function startRun(run) {
   run.out = { stdout: '', stderr: '', code: null };
   run.finished = false;
   run.startedAt = Date.now();
-  writeStatus(progressLine());
   proc.stdout.on('data', function (d) { run.out.stdout += d; });
   proc.stderr.on('data', function (d) { run.out.stderr += d; });
 
@@ -146,7 +131,6 @@ function startRun(run) {
     run.out.code = code;
     run.ms = Date.now() - run.startedAt;
     --left;
-    writeStatus(left === 0 ? 'all ' + runs.length + ' finished in ' + Math.round((Date.now() - startedAt) / 1000) + 's' : progressLine());
     if (left === 0) report();
     else fillSlots();
   }
@@ -168,7 +152,8 @@ function startRun(run) {
     finish(code !== null ? code : (sig ? 128 : 0));
   });
 
-  var suiteTimeoutMs = (run.suite.indexOf('boot') !== -1 ? Math.max(90, defaultTimeoutSecs) : defaultTimeoutSecs) * 1000;
+  // In CI on Node 0.12, test-iptv.js, which starts a worker for most of its steps, took over 60 s, and the server start-up 85 s.
+  var suiteTimeoutMs = (/boot|^test-iptv\.js$/.test(run.suite) ? Math.max(120, defaultTimeoutSecs) : defaultTimeoutSecs) * 1000;
   timer = setTimeout(function () {
     if (run.finished) return;
     run.out.stderr += '\nFAIL: ' + run.suite + (run.shard ? ' (shard ' + run.shard + ')' : '') +

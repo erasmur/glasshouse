@@ -20,11 +20,13 @@ var msg = require('./say').msg;
 
 var SERVICE = 'com.webos.service.recent/';
 // The view and the app it runs as are never offered.
-var LEFT_OUT = ['com.webos.app.home', 'com.tvweb.home', 'com.tvweb.homebar', 'com.tvweb.inputbar', 'com.tvweb.ask', 'com.tvweb.habar'];
+var LEFT_OUT = ['com.webos.app.home', 'com.tvweb.home', 'com.tvweb.homeinput', 'com.tvweb.homebar', 'com.tvweb.inputbar', 'com.tvweb.ask', 'com.tvweb.hacamera', 'com.tvweb.habar', 'com.tvweb.iptv', 'com.tvweb.wakefocus'];
 var IMAGE_RE = /\.(jpe?g|png)$/i;
 
 var lunaFn = null;
 var excludedFn = function () { return []; };
+// lib/home's launchApp, which asks about an app's waiting update; a plain launch where not given.
+var launchFn = null;
 // appId to image path, from the last list: only those are served.
 var images = {};
 
@@ -32,6 +34,7 @@ function init(opts) {
   opts = opts || {};
   lunaFn = opts.luna || null;
   excludedFn = opts.excluded || function () { return []; };
+  launchFn = typeof opts.launch === 'function' ? opts.launch : null;
   images = {};
 }
 
@@ -91,6 +94,7 @@ function listed(id, cb) {
 function open(id, cb) {
   listed(id, function (r) {
     if (!r.ok) return cb(r);
+    if (launchFn) return launchFn(id, cb);
     luna('com.webos.applicationManager/launch', { id: id }, function (l) {
       cb(l && l.returnValue ? { ok: true } : { ok: false, error: msg('srv.home.launchRefused', 'the TV would not open it') });
     });
@@ -122,7 +126,7 @@ function running(cb) {
   });
 }
 
-function closeListed(ids, cb) {
+function closeListed(ids, cb, stopOnly) {
   if (!ids.length) return list(cb);
   running(function (apps) {
     if (!apps) return closeRefused(cb);
@@ -149,6 +153,7 @@ function closeListed(ids, cb) {
   }
 
   function removeCards() {
+    if (stopOnly) return cb({ ok: true });
     list(function (r) {
       if (!r.ok) return cb(r);
       var left = r.apps.filter(function (a) { return ids.indexOf(a.id) !== -1; });
@@ -171,5 +176,7 @@ module.exports = {
   imagePath: imagePath,
   open: open,
   close: close,
+  running: running,
+  closeListed: closeListed,
   closeAll: closeAll
 };

@@ -23,8 +23,11 @@
       case 'control': return t('tab.control', 'Control');
       case 'metrics': return t('tab.metrics', 'Metrics');
       case 'apps': return t('tab.apps', 'Apps');
+      case 'appearance': return t('tab.appearance', 'Appearance');
       case 'home': return t('tab.home', 'Home');
+      case 'iptv': return t('tab.iptv', 'TV & Radio');
       case 'inputs': return t('tab.inputs', 'Inputs');
+      case 'settingspanel': return t('tab.settingsPanel', 'Settings panel');
       case 'remote': return t('tab.remote', 'Remote');
       case 'ambient': return t('adv.ambient', 'Ambient Light');
       case 'oledcare': return t('tab.oledCare', 'OLED Care');
@@ -60,7 +63,8 @@
       aliases: ['gsr', 'burn-in', 'burn in', 'image retention', 'dimming', 'static image', 'stationary', 'hud', 'heads up display', 'global stress reduction', 'panel protection'],
       searchText: 'Global Stress Reduction GSR Dims the whole screen when it detects a stationary element',
       selector: '[data-oled="gsr"]',
-      fallbackId: 'oled-rows'
+      fallbackId: 'oled-rows',
+      when: () => !(typeof oledSettable === 'object' && oledSettable && !oledSettable.includes('gsr'))
     },
     {
       key: 'oled:tpc',
@@ -70,7 +74,8 @@
       aliases: ['tpc', 'asbl', 'abl', 'burn-in', 'burn in', 'dimming', 'brightness', 'peak brightness', 'automatic brightness', 'temporal peak control', 'auto static brightness limiter'],
       searchText: 'Temporal Peak Control TPC ASBL Lowers overall brightness when a bright image is held',
       selector: '[data-oled="tpc"]',
-      fallbackId: 'oled-rows'
+      fallbackId: 'oled-rows',
+      when: () => !(typeof oledSettable === 'object' && oledSettable && !oledSettable.includes('tpc'))
     },
     {
       key: 'oled:screenShift',
@@ -91,6 +96,20 @@
       searchText: 'Logo Dimming Local dimming Dims only the static logos and banners',
       selector: '[data-oled="logoDimming"]',
       fallbackId: 'oled-rows'
+    },
+    // Its rows are drawn only once the Apps tab has loaded, so the section is
+    // found from anywhere by what it holds. Its heading's own entry shares the key.
+    {
+      key: 'sec:apps-services-title',
+      title: () => t('apps.services', 'Turn off background services'),
+      tab: 'apps',
+      kind: 'section',
+      aliases: ['background services', 'services', 'daemons', 'voice', 'voice control', 'microphone', 'mic', 'voice assistant', 'telemetry', 'diagnostics', 'acr', 'content recognition', 'promotions', 'tips', 'usage logger', 'camera'],
+      searchText: 'Turn off background services voice control microphone telemetry diagnostics ACR promotions memory boot',
+      selector: '#apps-services-title',
+      fallbackId: 'disc-system-services',
+      // Not where the TV turned out to have none.
+      when: () => !(typeof appsData === 'object' && appsData && !(appsData.services || []).length)
     },
     {
       key: 'svc:inStart',
@@ -130,7 +149,7 @@
     if (!panel) return null;
     const tabMap = {
       'tab-control': 'control', 'tab-metrics': 'metrics', 'appspane': 'apps',
-      'homepane': 'home', 'inputspane': 'inputs', 'remotepane': 'remote', 'ambientpane': 'ambient', 'oledpane': 'oledcare', 'gamepane': 'game', 'audiopane': 'audio', 'picpane': 'picture',
+      'appearancepane': 'appearance', 'homepane': 'home', 'iptvpane': 'iptv', 'inputspane': 'inputs', 'settingspane': 'settingspanel', 'remotepane': 'remote', 'ambientpane': 'ambient', 'oledpane': 'oledcare', 'gamepane': 'game', 'audiopane': 'audio', 'picpane': 'picture',
       'sspane': 'screensaver', 'privpane': 'privacy',
       'advpane': 'advanced', 'mqttpane': 'mqtt', 'serverpane': 'server', 'toolspane': 'tools'
     };
@@ -248,7 +267,7 @@
   // 2. Index curated entries (OLED protections) for immediate discovery.
   function indexCurated(seen) {
     CURATED_ITEMS.forEach(c => {
-      if (!tabAvailable(c.tab)) return;
+      if (!tabAvailable(c.tab) || (c.when && !c.when())) return;
       const liveTarget = c.selector ? document.querySelector(c.selector) : null;
       const fallbackTarget = c.fallbackId ? q(c.fallbackId) : null;
       const target = liveTarget || fallbackTarget || document.querySelector(`#tabs [data-tab="${c.tab}"]`);
@@ -271,7 +290,7 @@
 
   // 3. Index discrete section headings and detail summaries.
   function indexSections(seen) {
-    const sectionSelectors = ['.pv-sec', '.col-sec', 'summary', '.apps-grp-h', '.grp'];
+    const sectionSelectors = ['.pv-sec', '.col-sec', 'summary', '.apps-grp-h', '.apps-sec-title', '.grp'];
     document.querySelectorAll(sectionSelectors.join(',')).forEach(el => {
       if (isExcluded(el) || el.closest('#sidenav')) return;
       const tab = tabFor(el);
@@ -354,7 +373,11 @@
         const titleEl = row.querySelector('.prot-title, .lbl, .n, label');
         if (titleEl) {
           const trans = titleEl.querySelector('[data-t]');
-          title = (trans || titleEl).textContent.replace(/\s+/g, ' ').trim();
+          // Without the grey detail beside it, such as a service's units, which
+          // can run past the length a title may have.
+          const named = (trans || titleEl).cloneNode(true);
+          named.querySelectorAll('.prot-sub').forEach(sub => sub.remove());
+          title = named.textContent.replace(/\s+/g, ' ').replace(/[\s\u00b7]+$/, '').trim();
         }
       }
 
@@ -532,13 +555,28 @@
     if (item.target && item.target.closest && item.target.closest('.sidenav') && typeof openNav === 'function') openNav();
     const homeSub = item.target && item.target.closest ? item.target.closest('[data-home-sub]') : null;
     if (homeSub && typeof setHomeSubView === 'function') setHomeSubView(homeSub.getAttribute('data-home-sub'));
+    const iptvSub = item.target && item.target.closest ? item.target.closest('[data-iptv-sub]') : null;
+    if (iptvSub && typeof setIptvSubView === 'function') setIptvSubView(iptvSub.getAttribute('data-iptv-sub'));
+    const appsSub = item.target && item.target.closest ? item.target.closest('[data-apps-sub]') : null;
+    if (appsSub && typeof setAppsSubView === 'function') setAppsSubView(appsSub.getAttribute('data-apps-sub'));
+    const inputsSub = item.target && item.target.closest ? item.target.closest('[data-inputs-top-panel]') : null;
+    if (inputsSub) setInputsTopView(inputsSub.getAttribute('data-inputs-top-panel'));
     const metricsSub = item.target && item.target.closest ? item.target.closest('[data-metrics-sub]') : null;
     if (metricsSub && typeof setMetricsSubView === 'function') setMetricsSubView(metricsSub.getAttribute('data-metrics-sub'));
+    const serverSub = item.target && item.target.closest ? item.target.closest('[data-server-sub]') : null;
+    if (serverSub && typeof setServerSubView === 'function') setServerSubView(serverSub.getAttribute('data-server-sub'));
+    const advSub = item.target && item.target.closest ? item.target.closest('[data-adv-sub]') : null;
+    if (advSub && typeof setAdvSubView === 'function') setAdvSubView(advSub.getAttribute('data-adv-sub'));
+    const toolsSub = item.target && item.target.closest ? item.target.closest('[data-tools-sub]') : null;
+    if (toolsSub && typeof setToolsSubView === 'function') setToolsSubView(toolsSub.getAttribute('data-tools-sub'));
     if (item.target && item.target !== document.body) {
       if (!item.target.hasAttribute('tabindex') && !/^(BUTTON|INPUT|SELECT|SUMMARY|A)$/.test(item.target.tagName)) {
         item.target.setAttribute('tabindex', '-1');
       }
-      setTimeout(() => {
+      // A section a tab draws once its data has loaded is waited for, up to 6 s.
+      const shownBy = Date.now() + 6000;
+      setTimeout(function reveal() {
+        if (item.target.closest('[hidden]') && Date.now() < shownBy) return setTimeout(reveal, 150);
         item.target.scrollIntoView({ block: 'center', behavior: 'smooth' });
         if (typeof item.target.focus === 'function') item.target.focus();
         item.target.classList.remove('search-highlight');

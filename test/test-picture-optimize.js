@@ -56,6 +56,7 @@ function luna(uri, payload, cb) {
     if (payload.category !== 'picture') return cb({ returnValue: true, settings: {} });
     return cb({ returnValue: true, settings: settingsNow(), dimension: { input: tv.input, dynamicRange: tv.range, pictureMode: tv.mode } });
   }
+  if (/getSystemSettingFactoryValue$/.test(uri)) return cb({ returnValue: true, settings: {} });
   assert.ok(/setSystemSettings$/.test(uri));
   writes.push(payload);
   var s = payload.settings;

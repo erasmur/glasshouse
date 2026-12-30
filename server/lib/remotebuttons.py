@@ -11,6 +11,10 @@ import select
 import struct
 import signal
 import errno
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 BUTTON_CODES = {
     398: 'red',
@@ -30,12 +34,21 @@ BUTTON_CODES = {
     # The microphone, Movies and Google Assistant (remotebuttons.js).
     428: 'voice',
     1083: 'movies',
-    1117: 'googleassistant'
+    1117: 'googleassistant',
+    # Additional MR25GA / Remote tab keys, IR_KEY_* in /usr/share/X11/xkb/keycodes/lg less 8.
+    362: 'guide',
+    994: 'screenremote',
+    1023: 'homehub',
+    1107: 'slingtv',
+    1124: 'multikey'
 }
 
 # The Home button, reported going down and up: Glasshouse Home opens LG's
 # Home when it is held. remotebuttons.js has the source of the code.
 HOME_CODE = 773
+# The microphone (AI) button, reported going down and up as well, for Home
+# Assistant voice on webOS 11, which holds it while listening.
+MIC_CODE = 428
 EV_REL = 2
 # Pointer movement comes as a stream of relative events; once a second is enough
 # to say the pointer is in use.
@@ -69,6 +82,23 @@ signal.signal(signal.SIGINT, handle_sigterm)
 SYS_INPUT = '/sys/class/input'
 
 
+def quote_device_name(name):
+    # The B7's Python lacks json. Keep each event on one ASCII line even
+    # when the device name contains control characters or non-ASCII text.
+    parts = []
+    for char in name:
+        code = ord(char)
+        if 32 <= code < 127 and char not in '"\\':
+            parts.append(chr(code))
+        elif code <= 0xffff:
+            parts.append('\\u%04x' % code)
+        else:
+            # JSON represents characters above U+FFFF as a surrogate pair.
+            code -= 0x10000
+            parts.append('\\u%04x\\u%04x' % (0xd800 + (code >> 10), 0xdc00 + (code & 1023)))
+    return '"' + ''.join(parts) + '"'
+
+
 def open_devices(devs):
     # webOS makes /dev/input/event0 to event15 or more whether or not a device
     # is behind each. Opening one with none makes the kernel run modprobe for
@@ -76,17 +106,25 @@ def open_devices(devs):
     # modprobe a second (eight empty nodes on a B8, six on a C2). sysfs lists
     # only the devices there are; where it cannot be read, every node is tried.
     sysfs = os.path.exists(SYS_INPUT)
+    opened = set(device[0] for device in devs.values())
     for i in range(16):
         path = '/dev/input/event%d' % i
-        if path in devs.values() or not os.path.exists(path):
+        if path in opened or not os.path.exists(path):
             continue
         if sysfs and not os.path.exists('%s/event%d' % (SYS_INPUT, i)):
             continue
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-            devs[fd] = path
         except Exception:
-            pass
+            continue
+        name = ''
+        if fcntl:
+            try:
+                # EVIOCGNAME(256) reads the name of this descriptor's device.
+                name = fcntl.ioctl(fd, 0x81004506, b'\0' * 256).split(b'\0', 1)[0].decode('utf-8', 'replace')
+            except (IOError, OSError):
+                pass
+        devs[fd] = (path, quote_device_name(name) if name else '')
 
 
 def main():
@@ -179,6 +217,9 @@ def main():
                     continue
 
                 if type_ == EV_REL:
+                    if code == 8 and val:  # REL_WHEEL, positive upwards
+                        sys.stdout.write('wheel %d\n' % (-1 if val > 0 else 1))
+                        sys.stdout.flush()
                     now = time.time()
                     if now - last_pointer[0] >= POINTER_EVERY_SEC:
                         last_pointer[0] = now
@@ -191,7 +232,17 @@ def main():
                     sys.stdout.flush()
                     continue
 
+                if type_ == 1 and code == MIC_CODE and val in (0, 1):
+                    sys.stdout.write('mic %d\n' % val)
+                    sys.stdout.flush()
+                    if val == 0:
+                        continue
+
                 if type_ == 1 and val == 1:
+                    name = devs[fd][1]
+                    if name:
+                        sys.stdout.write('evdev %d %s\n' % (code, name))
+                        sys.stdout.flush()
                     color = BUTTON_CODES.get(code)
                     if color:
                         emit_button(color, code)

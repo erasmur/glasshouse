@@ -9,8 +9,11 @@ const TABS = {
   control:     'tab-control',
   metrics:     'tab-metrics',
   apps:        'appspane',
+  appearance:  'appearancepane',
   home:        'homepane',
+  iptv:        'iptvpane',
   inputs:      'inputspane',
+  settingspanel: 'settingspane',
   remote:      'remotepane',
   ambient:     'ambientpane',
   oledcare:    'oledpane',
@@ -27,8 +30,8 @@ const TABS = {
 // Each tab's page on the docs site, for Help.
 const DOCS = 'https://rorygallagher2024.github.io/glasshouse/';
 const TAB_DOCS = {
-  control: 'dashboard/control/', metrics: 'dashboard/metrics/', apps: 'dashboard/apps/', home: 'dashboard/home/',
-  inputs: 'dashboard/inputs/', remote: 'dashboard/remote/',
+  control: 'dashboard/control/', metrics: 'dashboard/metrics/', apps: 'dashboard/apps/', appearance: 'dashboard/appearance/', home: 'dashboard/home/',
+  iptv: 'dashboard/iptv/', inputs: 'dashboard/inputs/', settingspanel: 'dashboard/settings-panel/', remote: 'dashboard/remote/',
   ambient: 'dashboard/ambient-light/',
   oledcare: 'dashboard/oled-care/', game: 'dashboard/game/', picture: 'dashboard/picture/', audio: 'dashboard/audio/',
   screensaver: 'dashboard/screen-savers/', privacy: 'dashboard/privacy/', advanced: 'dashboard/advanced/',
@@ -45,13 +48,22 @@ let activeTab = null;
 const appBridge = /Glasshouse-Android\//.test(navigator.userAgent) && window.GlasshouseApp &&
   typeof window.GlasshouseApp.navState === 'function' ? window.GlasshouseApp : null;
 if (appBridge) document.documentElement.classList.add('in-app');
+// Any version of the app keeps the page clear of the camera cutout itself.
+if (/Glasshouse-Android\//.test(navigator.userAgent)) document.documentElement.classList.add('android-app');
 
-// Tells the app whether the tabs are a drawer here, the tab's name, and whether the drawer is open.
+/*
+ * Tells the app whether the tabs are a drawer here, the tab's name, and
+ * whether the drawer is open; and, where its bridge has tabState, which tab
+ * is on screen, by its key rather than its translated name: on Control the
+ * phone's volume keys step the TV's volume.
+ */
 function reportNav() {
   if (!appBridge) return;
   const cur = q('nav-current');
   const nav = q('sidenav');
   appBridge.navState(navIsDrawer(), cur ? cur.textContent : '', !!nav && nav.classList.contains('open'));
+  if (typeof appBridge.tabState === 'function') appBridge.tabState(activeTab || '');
+  tellAppRemote();
 }
 // null until the first telemetry says either way.
 let isOledSet = null;
@@ -62,7 +74,7 @@ function showTab(name) {
   // The tab was System for a while, and links and remembered tabs still say so.
   if (name === 'system') name = 'metrics';
   // Service menu moved under System; deep links and remembered tabs follow.
-  if (name === 'servicemenu') name = 'advanced';
+  if (name === 'servicemenu') { name = 'advanced'; setAdvSubView('updates'); }
   if (!TABS[name] || remoteView) name = 'control';
   /*
    * The panel is about the OLED panel, so an LCD set has no tab for it - but a
@@ -75,6 +87,7 @@ function showTab(name) {
    */
   if (name === 'oledcare' && isOledSet === false) name = 'control';
   if (name === 'home' && homeAvailable === false) name = 'control';
+  if (name === 'iptv' && iptvAvailable === false) name = 'control';
   if (name === 'ambient' && ambientAvailable === false) name = 'control';
   activeTab = name;
   for (const [key, id] of Object.entries(TABS)) {
@@ -94,37 +107,49 @@ function showTab(name) {
   if (!remoteView) { try { localStorage.setItem('tab', name); } catch (e) { /* private window */ } }
   relayout(false);   // the panel just became measurable
   cfgPollStatus(name === 'mqtt');
-  if (name === 'metrics') loadHdmiOnce();
+  if (name === 'metrics') drawOverview();
   watchPolling(name === 'metrics');
   if (typeof cpuPanelOpen === 'function') {
     if (cpuPanelOpen()) { loadProcesses(); startCpuPolling(); }
     else stopCpuPolling();
     if (typeof perfViewChanged === 'function') perfViewChanged();
+    if (typeof tvActivityViewChanged === 'function') tvActivityViewChanged();
     if (typeof storageViewChanged === 'function') storageViewChanged();
     if (typeof hdmiViewChanged === 'function') hdmiViewChanged();
   }
   if (name === 'apps') { loadApps(); loadCatalog(false); pollInstall(); loadRestoredApps(); }
-  if (name === 'remote') loadApps();
+  if (name === 'remote') { rkStartOver(); loadApps(); loadRemotePointer(); }
   if (name === 'inputs') loadInputs();
+  if (name === 'settingspanel') loadSettingsBar();
   if (name === 'server') checkOnOpen();
   if (name === 'server') loadTvApp();
   if (name === 'server') loadSsh();
+  if (name === 'server') loadReadToken();
+  if (name === 'server') { loadLocalCheck(); if (typeof loadTvDns === 'function') loadTvDns(); }
   if (name === 'oledcare') loadOledCare();
+  if (name === 'appearance') loadAppearance();
   if (name === 'home') loadHome();
-  if (name === 'control') loadControlBluetooth();
-  if (name === 'audio') loadAudio();
+  if (name === 'iptv') loadIptvTab();
+  if (name === 'control') { loadControlBluetooth(); loadControlChannels(); }
+  if (name === 'audio') { loadAudio(); loadAudioVolume(); }
   audioPolling(name === 'audio');
   soundbarViewChanged();
+  sonosViewChanged();
   if (name === 'picture') loadPicture();
   picturePolling(name === 'picture');
   gamePolling(name === 'game');
   if (name === 'advanced') { loadAdvSettings(); loadUpdate(); loadScreenTime(); loadServiceMenu(); }
   if (name === 'screensaver') loadScreensavers();
   if (name === 'privacy') loadPrivacy();
+  if (name === 'server') loadSignIn();
   if (name === 'mqtt') loadSettings();
   // Opened at the newest line, wherever it was left scrolled.
-  if (name === 'tools') { toolsAutoScroll = true; loadLogs(); scheduleToolsPoll(); loadLogForwarding(); }
+  if (name === 'tools') { toolsAutoScroll = true; if (toolsSubView === 'logs') loadLogs(); scheduleToolsPoll(); loadLogForwarding(); }
   else if (typeof scheduleToolsPoll === 'function') { scheduleToolsPoll(); }
+  updateScreenshots();
+  // A row of sub-tabs measured while its page was hidden scrolls to its tab now.
+  const shownPane = q(TABS[name]);
+  if (shownPane) shownPane.querySelectorAll('.subtabs').forEach(syncSubtabs);
 }
 
 document.querySelectorAll('#tabs button').forEach(b =>
@@ -152,6 +177,7 @@ loadGame();
 checkPictureTab();
 loadHomeAvailable();
 loadRemoteAvailable();
+loadSettingsPanelAvailable();
 
 // The menu bar names the tab on show, in the page's language: the strings are
 // put in at DOMContentLoaded, after the first showTab.
@@ -175,6 +201,9 @@ function navIsDrawer() {
 function openNav() {
   const nav = q('sidenav');
   if (!nav || !navIsDrawer()) return;
+  // The remote's modal sits above the menu, and the Android app's menu button
+  // stays in reach while it shows: it is closed rather than left covering it.
+  if (document.documentElement.classList.contains('remote-open')) closeRemote();
   nav.classList.add('open');
   q('nav-backdrop').hidden = false;
   q('nav-toggle').setAttribute('aria-expanded', 'true');

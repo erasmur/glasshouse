@@ -3,13 +3,51 @@
 var fs = require('fs');
 var path = require('path');
 var os = require('os');
-var execFile = require('child_process').execFile;
+var execFile = require('./children').execFile;
 var allocBuffer = require('./util').allocBuffer;
 
 var MESSAGES_LOG = '/var/log/messages';
 var DEFAULT_LIMIT = 100;
 var MAX_LIMIT = 1000;
 var MAX_FILE_READ = 512 * 1024; // 512 KB tail read
+// LG's tvpowerd (webOS 7 and later) writes here when a client does not answer
+// a suspend in time ("clientName: ... is no response") and the TV restarts
+// instead (rebootByTimeout). It is on flash, so it outlives that restart,
+// which wipes /var/log/messages. A TV that has never timed out has no file.
+var POWER_TIMEOUT_LOG = '/mnt/lg/cmn_data/tvpower/timeout.log';
+var POWER_TIMEOUT_READ = 32 * 1024;
+
+// A suspended TV can resume after the deadline without running any timers.
+var debugUntil = 0;
+var debugWindow = 0;
+var debugCount = 0;
+
+function setDebugMinutes(minutes, now) {
+  if (minutes !== 0 && minutes !== 30 && minutes !== 120) return false;
+  debugUntil = minutes ? now + minutes * 60000 : 0;
+  debugWindow = now;
+  debugCount = 0;
+  return true;
+}
+
+function debugRemaining(now) {
+  return Math.max(0, debugUntil - now);
+}
+
+// Bound service chatter without dropping normal log entries or key timings.
+function sampleDebugCall(at) {
+  if (!debugUntil) return false;
+  var now = typeof at === 'number' ? at : Date.now();
+  if (!debugRemaining(now)) {
+    debugUntil = 0;
+    return false;
+  }
+  if (now - debugWindow >= 1000 || now < debugWindow) {
+    debugWindow = now;
+    debugCount = 0;
+  }
+  return ++debugCount <= 2;
+}
 
 function getTvwebLogPath() {
   return process.env.TVWEB_LOG || '/var/lib/tvweb/tvweb.log';
@@ -452,6 +490,39 @@ function getLogs(opts, cb) {
  * @param {Error|any} err
  * @returns {Array.<string>}
  */
+/**
+ * The end of LG's power timeout log, for the Tools tab's export.
+ * @param {Object} opts
+ * @param {string} [opts.path] For tests.
+ * @param {boolean} [opts.redact]
+ * @param {function(?Error, Object=): void} cb Called with { ok, exists, path, text, truncated }.
+ */
+function getPowerTimeouts(opts, cb) {
+  opts = opts || {};
+  var file = opts.path || POWER_TIMEOUT_LOG;
+  fs.stat(file, function (err, st) {
+    if (err) return cb(null, { ok: true, exists: false, path: file });
+    var start = Math.max(0, st.size - POWER_TIMEOUT_READ);
+    var len = st.size - start;
+    fs.open(file, 'r', function (oerr, fd) {
+      if (oerr) return cb(null, { ok: true, exists: true, path: file, error: oerr.code || oerr.message });
+      var buf = allocBuffer(len);
+      fs.read(fd, buf, 0, len, start, function (rerr, n) {
+        fs.close(fd, function () {});
+        if (rerr) return cb(null, { ok: true, exists: true, path: file, error: rerr.code || rerr.message });
+        var text = buf.toString('utf8', 0, n);
+        // Start at a whole line when the read began part-way through one.
+        if (start > 0) {
+          var nl = text.indexOf('\n');
+          text = nl === -1 ? '' : text.slice(nl + 1);
+        }
+        if (opts.redact) text = redact(text);
+        cb(null, { ok: true, exists: true, path: file, text: text, truncated: start > 0 });
+      });
+    });
+  });
+}
+
 function formatFatalError(err) {
   var mem = (typeof process !== 'undefined' && process.memoryUsage) ? process.memoryUsage() : null;
   var memStr = mem ? 'rss=' + Math.round(mem.rss / 1048576) + 'MB heap=' + Math.round(mem.heapUsed / 1048576) + '/' + Math.round(mem.heapTotal / 1048576) + 'MB' : '';
@@ -482,10 +553,10 @@ function redact(str) {
     // Bearer authorization tokens
     .replace(/(Bearer\s+)[A-Za-z0-9_\-\.]+/gi, '$1<REDACTED>')
     // Key-value credentials (e.g. password: "foo", secret = "bar")
-    .replace(/(["']?(?:password|passwd|secret|client_secret|access_token|refresh_token)["']?\s*[:=]\s*["']?)[^"',\s}]+(["']?)/gi, '$1<REDACTED>$2')
+    .replace(/(["']?(?:password|passwd|x-api-key|api[_-]?key|secret|client_secret|access_token|refresh_token)["']?\s*[:=]\s*["']?)[^"',\s}]+(["']?)/gi, '$1<REDACTED>$2')
     // Serial numbers and device IDs (e.g. serialNumber: "301NDXK0C912")
     .replace(/(["']?(?:serial(?:_?number)?|device_?id|esn)["']?\s*[:=]\s*["']?)[A-Za-z0-9_-]{6,}(["']?)/gi, '$1<SERIAL>$2')
-    // Postcodes and coordinates (pqcontroller reports "zip_code":"bt155at" on a C2)
+    // Postcodes and coordinates (pqcontroller reports "zip_code":"sw1a1aa" on a C2)
     .replace(/(["']?(?:zip_?code|post_?code|postal_?code|latitude|longitude)["']?\s*[:=]\s*["']?)[^"',}\r\n]+(["']?)/gi, '$1<LOCATION>$2')
     // Wi-Fi SSIDs (e.g. SSID "MyNetwork")
     .replace(/(ssid["':=\s]+["'])[^\r\n"']*(["'])/gi, '$1<SSID>$2')
@@ -536,6 +607,11 @@ function shouldLog(levelTag, configuredLevel) {
 
 module.exports = {
   getLogs: getLogs,
+  debugRemaining: debugRemaining,
+  setDebugMinutes: setDebugMinutes,
+  sampleDebugCall: sampleDebugCall,
+  getPowerTimeouts: getPowerTimeouts,
+  POWER_TIMEOUT_LOG: POWER_TIMEOUT_LOG,
   readLines: readLines,
   MESSAGES_LOG: MESSAGES_LOG,
   parseCursor: parseCursor,

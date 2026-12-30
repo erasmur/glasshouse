@@ -16,6 +16,55 @@ var path = require('path');
 
 console.log('Running test-tvwebctl.js ...');
 
+var CTL = path.join(__dirname, '..', 'server', 'tvwebctl');
+
+// Portable node_flags() check (runs on macOS and Linux, Node 0.10+).
+function testNodeFlags(done) {
+  var fdir = path.join(os.tmpdir(), 'tvwebctl-flags-' + process.pid);
+  fs.mkdirSync(fdir);
+  var cases = [
+    { name: 'node0', ver: 'v0.12.2', opts: '  --max_semi_space_size\n', want: '--optimize_for_size --max_semi_space_size=1 ' },
+    { name: 'node20', ver: 'v20.12.2', opts: '  --optimize-for-size\n  --max-semi-space-size\n', want: '--optimize-for-size --max-semi-space-size=1 ' },
+    { name: 'node20-no-opts', ver: 'v20.12.2', opts: '', want: '' }
+  ];
+  var ctlSrc = fs.readFileSync(CTL, 'utf8');
+  var fnMatch = ctlSrc.match(/node_flags\(\) \{[\s\S]*?\n\}/);
+  if (!fnMatch) {
+    console.error('  ✗ node_flags() not found in server/tvwebctl');
+    process.exit(1);
+  }
+  var fnSrc = fnMatch[0];
+  var i = 0;
+  function cleanupFlags() {
+    cases.forEach(function (c) { try { fs.unlinkSync(path.join(fdir, c.name)); } catch (e) {} });
+    try { fs.rmdirSync(fdir); } catch (e) {}
+  }
+  function next() {
+    if (i >= cases.length) {
+      cleanupFlags();
+      console.log('  ✓ node_flags() emits V8 heap flags for Node 0.x and newer Node when supported');
+      return done();
+    }
+    var c = cases[i++];
+    var mockNode = path.join(fdir, c.name);
+    var optsEsc = c.opts.replace(/'/g, "'\\''");
+    fs.writeFileSync(mockNode, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo ' + c.ver + '; else printf \'%s\' \'' + optsEsc + '\'; fi\n');
+    fs.chmodSync(mockNode, 493);
+    child.execFile('sh', ['-c', fnSrc + '\nNODE="$1"; node_flags', 'sh', mockNode], { encoding: 'utf8' }, function (err, stdout) {
+      if (err) { cleanupFlags(); console.error('  ✗ node_flags ' + c.name + ' failed: ' + err.message); process.exit(1); }
+      var got = String(stdout || '').replace(/\n$/, '');
+      if (got !== c.want) {
+        cleanupFlags();
+        console.error('  ✗ node_flags ' + c.name + ': expected ' + JSON.stringify(c.want) + ', got ' + JSON.stringify(got));
+        process.exit(1);
+      }
+      next();
+    });
+  }
+  next();
+}
+
+testNodeFlags(function () {
 var hasDaemon = false;
 try { child.execSync('command -v start-stop-daemon', { stdio: 'ignore' }); hasDaemon = true; } catch (e) {}
 if (process.platform !== 'linux' || !hasDaemon) {
@@ -26,7 +75,6 @@ if (process.platform !== 'linux' || !hasDaemon) {
 
 var dir = path.join(os.tmpdir(), 'tvwebctl-' + process.pid);
 fs.mkdirSync(dir);
-var CTL = path.join(__dirname, '..', 'server', 'tvwebctl');
 var APP = path.join(dir, 'tvweb.js');
 fs.writeFileSync(APP, fs.readFileSync(path.join(__dirname, 'mocks', 'fake-server.js')));
 var MODE = path.join(dir, 'mode');
@@ -49,6 +97,24 @@ env.TVWEB_STARTUP_STALE = '4';
 env.FAKE_MODE = MODE;
 // The watchdog's release of LG's Home, without running the TV's on this machine.
 env.TVWEB_RELEASE = 'touch ' + path.join(dir, 'released');
+// The stop's putting back of LG's volume bar, where the server hid it (lib/volumeoverlay).
+env.TVWEB_LUNA_SEND = 'touch ' + path.join(dir, 'volume-bar-back');
+// Glasshouse Home's input taken away (lib/homeinput): eim as a C2 answers, each call logged.
+var EIM_LOG = path.join(dir, 'eim-calls');
+var EIM_SEND = path.join(dir, 'eim-send.sh');
+fs.writeFileSync(EIM_SEND, '#!/bin/sh\n' +
+  'echo "$3 $4" >> ' + JSON.stringify(EIM_LOG) + '\n' +
+  'case "$3" in\n' +
+  // After a cold start on the Home input eim reports no physical input, where FAKE_EIM_COLD is set.
+  '  */getLastInput) if [ -n "$FAKE_EIM_IPTV" ]; then echo \'{ "returnValue": true, "lastSourceId": "MVPD_IP", "lastSourceAppId": "com.tvweb.iptv", ' +
+  '"physicalLastSourceId": "HDMI_2", "physicalLastSourceAppId": "com.webos.app.hdmi2" }\'; elif [ -n "$FAKE_EIM_COLD" ]; then echo \'{ "returnValue": true, "lastSourceId": "MVPD_IP", "lastSourceAppId": "com.tvweb.homeinput", ' +
+  '"physicalLastSourceId": "", "physicalLastSourceAppId": "" }\'; else echo \'{ "returnValue": true, "lastSourceId": "MVPD_IP", "lastSourceAppId": "com.tvweb.homeinput", ' +
+  '"physicalLastSourceId": "HDMI_1", "physicalLastSourceAppId": "com.webos.app.hdmi1" }\'; fi ;;\n' +
+  '  */getForegroundAppInfo) echo \'{"returnValue":true,"appId":"com.tvweb.homeinput"}\' ;;\n' +
+  '  *) echo \'{"returnValue":true}\' ;;\n' +
+  'esac\n');
+fs.chmodSync(EIM_SEND, 493);
+env.TVWEB_EIM_SEND = EIM_SEND;
 
 // A tvwebctl that does not return would hang the test with nothing said.
 function ctl(cmd) {
@@ -192,6 +258,43 @@ waitFor('the server and its heartbeat', function () { return alive(serverPid()) 
                     ctl('start');
                     if (watchdogs() !== 1) return finish(1, 'a start beside a watchdog left ' + watchdogs());
                     console.log('  ✓ a restart clears an extra watchdog, and a start adds none');
+                    // 6. A stop puts LG's volume bar back where the server hid it, and only then
+                    ctl('stop');
+                    if (fs.existsSync(path.join(dir, 'volume-bar-back'))) return finish(1, 'a stop with LG\'s volume bar not hidden changed it');
+                    fs.writeFileSync(path.join(dir, 'volume-osd-hidden'), '');
+                    ctl('stop');
+                    if (!fs.existsSync(path.join(dir, 'volume-bar-back'))) return finish(1, 'a stop left LG\'s volume bar hidden');
+                    if (fs.existsSync(path.join(dir, 'volume-osd-hidden'))) return finish(1, 'a stop left the marker');
+                    console.log('  ✓ a stop puts LG\'s volume bar back where it was hidden');
+                    // 7. A stop takes Glasshouse Home's input away where it was added, and only then
+                    ctl('stop');
+                    if (read(EIM_LOG)) return finish(1, 'a stop with no Home input asked eim: ' + read(EIM_LOG));
+                    fs.writeFileSync(path.join(dir, 'home-input-on'), '');
+                    ctl('stop');
+                    var calls = read(EIM_LOG);
+                    if (calls.indexOf('setLastInput {"type":"HDMI_1","appId":"com.webos.app.hdmi1"}') === -1) return finish(1, 'the last physical input was not put back: ' + calls);
+                    if (calls.indexOf('deleteDevice {"appId":"com.tvweb.homeinput"}') === -1) return finish(1, 'the input was not taken away: ' + calls);
+                    if (calls.indexOf('applicationManager/launch') !== -1) return finish(1, 'a stop switched inputs: ' + calls);
+                    if (fs.existsSync(path.join(dir, 'home-input-on'))) return finish(1, 'a stop left the Home input marker');
+                    console.log('  \u2713 a stop takes Glasshouse Home\'s input away and puts the last physical input back, switching nothing');
+                    // 8. With none reported after a cold start, the one the server saved on the marker
+                    fs.writeFileSync(EIM_LOG, '');
+                    fs.writeFileSync(path.join(dir, 'home-input-on'), 'MVPD_IP-com.tvweb.homeinput\nHDMI_3 com.webos.app.hdmi3\n');
+                    env.FAKE_EIM_COLD = '1';
+                    ctl('stop');
+                    delete env.FAKE_EIM_COLD;
+                    if (read(EIM_LOG).indexOf('setLastInput {"type":"HDMI_3","appId":"com.webos.app.hdmi3"}') === -1) return finish(1, 'the saved physical input was not put back: ' + read(EIM_LOG));
+                    console.log('  \u2713 with no physical input reported, a stop puts back the one the server saved');
+                    // 9. Glasshouse IPTV as the last input, while an app is open over a channel
+                    fs.writeFileSync(EIM_LOG, '');
+                    fs.writeFileSync(path.join(dir, 'iptv-last-input'), '');
+                    env.FAKE_EIM_IPTV = '1';
+                    ctl('stop');
+                    delete env.FAKE_EIM_IPTV;
+                    if (read(EIM_LOG).indexOf('setLastInput {"type":"HDMI_2","appId":"com.webos.app.hdmi2"}') === -1) return finish(1, 'Glasshouse IPTV was left as the last input: ' + read(EIM_LOG));
+                    if (read(EIM_LOG).indexOf('deleteDevice') !== -1) return finish(1, 'an input that was never added was taken away: ' + read(EIM_LOG));
+                    if (fs.existsSync(path.join(dir, 'iptv-last-input'))) return finish(1, 'a stop left the last input marker');
+                    console.log('  \u2713 a stop puts the last input back where Glasshouse IPTV was it');
                     finish(0);
                   });
                   });
@@ -204,4 +307,5 @@ waitFor('the server and its heartbeat', function () { return alive(serverPid()) 
       });
     });
   });
+});
 });

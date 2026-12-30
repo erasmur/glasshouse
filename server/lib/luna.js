@@ -8,6 +8,8 @@ var childProcess = require('child_process');
 var execFile = childProcess.execFile;
 var spawn = childProcess.spawn;
 var children = require('./children');
+var keyguard = require('./keyguard');
+var msg = require('./say').msg;
 var monotonicMs = require('./util').monotonicMs;
 var busBinding = require('./palmbus');
 var path = require('path');
@@ -179,6 +181,7 @@ var PARALLEL = children.OLD_NODE ? 2 : 4;
  * once, since a watchdog reset loses what the page cache still holds.
  */
 var debugCalls = false;
+var sampleDebugCall = null;
 
 /*
  * Every luna-send started, by URI, since the server started: one-shot calls
@@ -200,14 +203,15 @@ function setParallel(n) {
   PARALLEL = n;
 }
 
-function setDebug(on) {
+function setDebug(on, sample) {
+  sampleDebugCall = sample || null;
   debugCalls = !!on;
 }
 
 function noteCall(text) {
-  if (!debugCalls) return;
+  if (!debugCalls && !(sampleDebugCall && sampleDebugCall())) return;
   console.debug('luna: ' + text);
-  try { fs.fsyncSync(1); } catch (e) {}
+  if (debugCalls) { try { fs.fsyncSync(1); } catch (e) {} }
 }
 var running = 0;
 var waiting = [];
@@ -270,7 +274,12 @@ var MAX_REPLY = 4 * 1024 * 1024;
  * read. It is asked for without -f, whose indenting made the B8's 146
  * channels 385 KB rather than 226 KB.
  */
-var SLOW_CALLS = { 'com.webos.service.apiadapter/tv/getChannelList': true };
+var SLOW_CALLS = {
+  'com.webos.service.apiadapter/tv/getChannelList': true,
+  // A 4K screenshot can outlast the normal wait.
+  'com.webos.service.capture/executeOneShot': true,
+  'com.webos.service.tv.capture/executeOneShot': true
+};
 var WAIT_MS = 2000;
 var SLOW_WAIT_MS = 15000;
 var SLOW_MAX_REPLY = 32 * 1024 * 1024;
@@ -354,7 +363,9 @@ function settle(job, parsed, stdout, startedAt, endedAt, again) {
  *     refusals, needing no check);
  *   - answered differently: the first answer each read method gets on the
  *     bus is compared with luna-send's, by its shape, once;
- *   - unanswered, or unreadable.
+ *   - unreadable, or, for anything but a read, unanswered;
+ *   - a read unanswered BUS_MISSES times in a row. Until then it goes through
+ *     luna-send for BUS_REST_MS and is tried on the bus again (busMissed).
  * A refused call to a renamed service (SERVICE_MAP) is tried under its other
  * name first.
  *
@@ -364,13 +375,32 @@ function settle(job, parsed, stdout, startedAt, endedAt, again) {
  *
  * palmbus is switched off for this TV, until Glasshouse's next version, when
  * five calls in a row get no answer on the bus, or when the server stops
- * without exiting twice in one boot while it is on: LG's binding is native
+ * without exiting twice, the TV on throughout each time, while it is on (a
+ * TV unplugged ends the server too, util.tvStartId): LG's binding is native
  * code, and one that crashes or hangs the server on a TV nobody has tried
  * would otherwise do so at every start.
  */
 var BUS_REFUSED = /denied|not allowed|permission|was not handled/i;
+// Calls that go through luna-send, never palmbus:
+//   - com.webos.service.audio/* crashes audiod (libc.so.6 segfault) when
+//     called over palmbus on webOS 7 and 10 (master/* in #1874, UMI/connect
+//     with "Message status unknown." in #2923), dropping HDMI ARC or blocking
+//     optical audio, and is refused or unanswered on webOS 5, 6, 7, 9 and 10;
+//   - com.webos.service.arccontroller/getARCState restarts that service when
+//     called over palmbus on webOS 5.6 (a CX), dropping ARC the same way;
+//   - changes that went unanswered over palmbus on a tried webOS version. A
+//     change is not sent twice, so the first on each TV would be lost:
+//     preloadmanager/setPreloadPolicy (webOS 6.5, 7.3 and 7.6: #1844, #1874,
+//     #2187), applicationManager/launch (webOS 7.3: #1873) and
+//     tvpower/power/powerOff (webOS 10.2: #1871).
+var BUS_NEVER = /^com\.webos\.service\.audio\/|^com\.webos\.service\.preloadmanager\/setPreloadPolicy$|^com\.webos\.applicationManager\/launch$|^com\.webos\.service\.tvpower\/power\/powerOff$|^com\.webos\.service\.arccontroller\/getARCState$/;
 var READ_METHOD = /^(get|list|is|has|query|read|search|check|find|status|describe|count)/i;
 var SILENT_LIMIT = 5;
+var BUS_REST_MS = 10 * 60 * 1000;
+var BUS_MISSES = 3;
+var NO_ANSWER = 'no answer through palmbus';
+// The hub's words for a service that is starting, or has stopped.
+var BUS_NOT_RUNNING = /^\S+ is not running\.?$/i;
 var UNCLEAN_LIMIT = 2;
 var SETTLED_MS = 6 * 60 * 60 * 1000;
 
@@ -384,6 +414,8 @@ var busBoot = '';
 var busChecked = {};
 var busComparing = {};
 var busAlias = {};
+// Reads the bus lately left unanswered: { misses in a row, luna-send until }.
+var busMisses = {};
 var busSilent = 0;
 var busCalls = 0;
 var settledTimer = null;
@@ -453,6 +485,7 @@ function configurePalmbus(opts) {
   busComparing = {};
   compareFailed = {};
   busAlias = {};
+  busMisses = {};
   busSilent = 0;
   if (busStateFile) {
     try {
@@ -471,6 +504,7 @@ function configurePalmbus(opts) {
         if (!kept.off || kept.off.version !== busVersion) {
           if (kept.running && kept.running.version !== busVersion) busState.uncleanEnds = 0;
         }
+        giveReadsBack();
       }
     } catch (e) {}
   }
@@ -532,9 +566,54 @@ function sendWithLunaSend(uri, why) {
   saveBusState();
 }
 
+/*
+ * A read the bus left unanswered. A busy TV misses one now and then: one miss
+ * once moved the read to luna-send for good, and after a few days an
+ * OLED42C24LA (webOS 9.2) and an OLED65B8SLC (webOS 4.4.3) made nearly all
+ * their frequent reads that way, though every one of them still answered on
+ * the bus, in 0.4 to 16 ms against 15 to 43 ms. Several calls caught by the
+ * same stall count once.
+ */
+function busMissed(uri) {
+  var miss = own(busMisses, uri) ? busMisses[uri] : (busMisses[uri] = { count: 0, until: 0 });
+  if (miss.until > monotonicMs()) return;
+  if (++miss.count >= BUS_MISSES) {
+    delete busMisses[uri];
+    return sendWithLunaSend(uri, NO_ANSWER + ' ' + BUS_MISSES + ' times in a row');
+  }
+  miss.until = monotonicMs() + BUS_REST_MS;
+  console.log('luna: ' + uri + ' got no answer through palmbus; it goes through luna-send for ' + BUS_REST_MS / 60000 + ' minutes');
+}
+
+/*
+ * The reads earlier versions moved to luna-send at one miss, tried on the bus
+ * again: those it had answered before. A renamed service's read was moved
+ * under both names, the second as refused, once the first had missed.
+ */
+function giveReadsBack() {
+  var kept = busState.lunaSend, back = 0;
+  function give(wanted) {
+    Object.keys(kept).forEach(function (uri) {
+      if (!isRead(uri) || !own(busState.checked, uri) || !wanted(uri, String(kept[uri]))) return;
+      delete kept[uri];
+      back++;
+    });
+  }
+  give(function (uri, reason) { return reason === NO_ANSWER || BUS_NOT_RUNNING.test(reason.replace(/^refused: /, '')); });
+  give(function (uri, reason) {
+    var other = otherName(uri);
+    return /^refused: /.test(reason) && !!other && !own(kept, other);
+  });
+  if (!back) return;
+  saveBusState();
+  console.log('luna: ' + back + ' reads go through palmbus again');
+}
+
 function busFor(job) {
   if (!viaPalmbus || job.appId || job.slow) return false;
   var uri = job.args[job.args.length - 2].replace('luna://', '');
+  if (BUS_NEVER.test(uri)) return false;
+  if (own(busMisses, uri) && busMisses[uri].until > monotonicMs()) return false;
   return !own(busState.lunaSend, uri);
 }
 
@@ -665,7 +744,7 @@ function runBus(job, alias) {
     if (!err) { try { parsed = JSON.parse(raw); } catch (e) {} }
     noteCall('done ' + uri + ' in ' + Math.round(endedAt - startedAt) + 'ms (palmbus' + (err ? ', ' + err.message : '') + ')');
     if (err) {
-      sendWithLunaSend(uri, 'no answer through palmbus');
+      if (read) busMissed(uri); else sendWithLunaSend(uri, NO_ANSWER);
       if (++busSilent >= SILENT_LIMIT) switchBusOff(SILENT_LIMIT + ' calls in a row got no answer through palmbus');
       return read ? viaLunaSend(job) : unanswered(job, '', startedAt, endedAt);
     }
@@ -674,6 +753,11 @@ function runBus(job, alias) {
       sendWithLunaSend(uri, 'unreadable answer through palmbus');
       return read ? viaLunaSend(job) : unanswered(job, raw, startedAt, endedAt);
     }
+    if (read && parsed.returnValue === false && BUS_NOT_RUNNING.test(String(parsed.errorText || ''))) {
+      busMissed(uri);
+      return viaLunaSend(job);
+    }
+    delete busMisses[uri];
     // Refused under one name: the other, where the service has one, before luna-send.
     if (busRefused(parsed) && !alias && onBus === uri) {
       var other = otherName(uri);
@@ -704,7 +788,25 @@ function runBus(job, alias) {
   });
 }
 
+// A key press while only the remote may press keys (lib/keyguard.js).
+function refuseKey(cb) {
+  var reply = { returnValue: false, errorCode: -1, errorText: msg('srv.keys.remoteOnly', 'The TV is asking something that only its own remote can answer.') };
+  var now = monotonicMs();
+  process.nextTick(function () {
+    if (cb) cb(reply, JSON.stringify(reply), { startedAt: now, endedAt: now });
+  });
+}
+
 function queueCall(uri, payload, cb, appId, urgent, first) {
+  if (keyguard.isKeyCall(uri)) {
+    var gone = keyguard.start();
+    if (!gone) return refuseKey(cb);
+    var answer = cb;
+    cb = function (reply, raw, timing) {
+      gone();
+      if (answer) answer(reply, raw, timing);
+    };
+  }
   uri = resolveUri(uri);
   var service = uri.split('/')[0];
   if (absentUntil[service] > monotonicMs()) {
@@ -726,6 +828,25 @@ function queueCall(uri, payload, cb, appId, urgent, first) {
   args = args.concat(['-n', '1', '-w', String(slow ? SLOW_WAIT_MS : WAIT_MS)], slow ? [] : ['-f'],
                      ['luna://' + uri, JSON.stringify(payload || {})]);
   dispatch({ args: args, cb: cb, urgent: urgent, first: !urgent && !!first, slow: slow, appId: appId || null });
+}
+
+/*
+ * A call whose answer waits on someone at the TV: sam holds a launch made with
+ * checkUpdateOnLaunch until its question about the app's update is answered,
+ * Back or No giving -313 "canceled to launch" (a C2, webOS 9.2.2, #1927). Made
+ * at once through luna-send, outside the queue, so it holds no place the other
+ * calls wait for; waitMs bounds it. cb(parsed answer, or null).
+ */
+function callHeld(uri, payload, waitMs, cb) {
+  uri = resolveUri(uri);
+  execFile(LUNA_SEND, ['-n', '1', '-w', String(waitMs), '-f', 'luna://' + uri, JSON.stringify(payload || {})],
+    { timeout: waitMs + 1500, maxBuffer: MAX_REPLY }, function (err, stdout) {
+      var parsed = null;
+      if (stdout) {
+        try { parsed = JSON.parse(stdout); } catch (e) {}
+      }
+      cb(parsed);
+    });
 }
 
 function call(uri, payload, cb, appId) {
@@ -800,7 +921,8 @@ Subscription.prototype._spawn = function () {
   self.buffer = '';
   noteCall('subscribe ' + resolveUri(self.uri));
   countStart('subscriptions', resolveUri(self.uri));
-  self.child = spawn(LUNA_SEND, args);
+  var run = children.withoutInherited(LUNA_SEND, args);
+  self.child = spawn(run.cmd, run.args);
 
   self.child.stdout.on('data', function (chunk) {
     self._consume(String(chunk));
@@ -913,9 +1035,11 @@ module.exports = {
   setParallel: setParallel,
   hasService: hasService,
   call: call,
+  callHeld: callHeld,
   callUrgent: callUrgent,
   callFirst: callFirst,
   Subscription: Subscription,
+  busSubscribe: busBinding.subscribe,
   stats: stats,
   createCache: createCache
 };

@@ -14,12 +14,20 @@ Two kinds of reference are fine and are not reported:
   * an id built at runtime, from a template like id="row-${k}"; anything
     sharing that prefix could exist.
 
+The page is also checked for an id used twice in the markup: getElementById
+returns the first, so the second copy sits on screen empty while the script
+fills the first.
+
+A function declared twice is reported too, in this page's scripts and in the TV
+app (dashboard.html): the later one quietly replaces the first everywhere.
+
     ./scripts/check-ui-ids.py [file]
 
 The page is read with the scripts and stylesheet it loads from assets/ui/,
 which the server puts back inline before serving it.
 
-Exits non-zero if any id is reached for unguarded and never defined.
+Exits non-zero if any id is reached for unguarded and never defined, or is
+used twice in the markup, or a function is declared twice.
 """
 import re, sys, pathlib
 
@@ -54,6 +62,37 @@ for where, text in parts:
 
 for where, n, name in problems:
     print('%s:%d: no element with id "%s"' % (where, n, name))
-print('%d defined, %d dynamic prefixes, %d unguarded and missing'
-      % (len(defined), len(dynamic), len(problems)))
-sys.exit(1 if problems else 0)
+
+# An id used twice in the markup: getElementById returns the first, so a script
+# fills one element while the other sits on screen empty. A page that renders a
+# block into two places has to give each copy its own id.
+seen, twice = set(), []
+for n, line in enumerate(page.split('\n'), 1):
+    for name in re.findall(r'\bid="([^"$]+)"', line):
+        if name in seen and (n, name) not in twice:
+            twice.append((n, name))
+        seen.add(name)
+for n, name in twice:
+    print('%s:%d: id "%s" is used more than once' % (path, n, name))
+
+# Two top-level functions with one name: the later one wins for every caller.
+again = []
+tv_app = path.parent / 'dashboard.html'
+for group in (parts, [(tv_app, tv_app.read_text(encoding='utf-8'))] if tv_app.exists() else []):
+    first = {}
+    for where, text in group:
+        for n, line in enumerate(text.split('\n'), 1):
+            m = re.match(r'(?:async )?function\s+(\w+)\s*\(', line)
+            if not m:
+                continue
+            if m.group(1) in first:
+                again.append((where, n, m.group(1), first[m.group(1)]))
+            else:
+                first[m.group(1)] = '%s:%d' % (where, n)
+for where, n, name, before in again:
+    print('%s:%d: function "%s" is already declared at %s' % (where, n, name, before))
+
+total = len(problems) + len(twice) + len(again)
+print('%d defined, %d dynamic prefixes, %d unguarded and missing, %d used twice, %d functions declared twice'
+      % (len(defined), len(dynamic), len(problems), len(twice), len(again)))
+sys.exit(1 if total else 0)

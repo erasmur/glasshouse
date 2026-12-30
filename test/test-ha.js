@@ -7,6 +7,91 @@ var ha = require('../server/lib/ha');
 
 console.log('Running test-ha.js ...');
 
+(function testTvActivity() {
+  var tv = { powerState: { raw: 'Active', systemOn: true, onReason: 'remoteKey' } };
+  var channel = { name: 'BBC ONE East', programme: { title: 'BBC News' } };
+  var activity = ha.tvActivityState(tv, channel);
+  assert.strictEqual(activity.display_state, 'On');
+  assert.strictEqual(activity.wake_reason, 'Remote key');
+  assert.strictEqual(activity.iptv_channel, 'BBC ONE East');
+  assert.strictEqual(activity.iptv_programme, 'BBC News');
+  assert.strictEqual(ha.tvActivityState(tv, { name: 'BBC ONE East' }).iptv_programme, null);
+  assert.strictEqual(ha.tvActivityState(tv, null).iptv_channel, null);
+  assert.strictEqual(ha.tvActivityState(tv, null).iptv_programme, null);
+  assert.strictEqual(ha.tvActivityState({}, null).wake_reason, null);
+  assert.strictEqual(ha.tvActivityState({}, null).display_state, null);
+  tv.screenSaver = true;
+  assert.strictEqual(ha.tvActivityState(tv, null).display_state, 'Screen Saver');
+  tv.screenSaver = false;
+  tv.powerState.raw = 'Screen Off';
+  assert.strictEqual(ha.tvActivityState(tv, null).display_state, 'Screen off');
+  tv.tvOff = true;
+  assert.strictEqual(ha.tvActivityState(tv, channel).display_state, 'Standby');
+  assert.strictEqual(ha.tvActivityState(tv, channel).iptv_channel, null);
+  tv.powerState = { raw: 'Always Ready', systemOn: false, onReason: 'hdmiCec' };
+  assert.strictEqual(ha.tvActivityState(tv, channel).display_state, 'Always Ready');
+  assert.strictEqual(ha.tvActivityState(tv, channel).wake_reason, 'HDMI CEC');
+
+  var entities = ha.buildEntities({ pfx: 'lgtv' });
+  ['display_state', 'last_wake_reason', 'iptv_channel', 'iptv_programme'].forEach(function (id) {
+    var item = entities.filter(function (ent) { return ent.type === 'sensor' && ent.id === id; })[0];
+    assert.strictEqual(item.payload.state_topic, 'lgtv/telemetry');
+    assert.ok(item.payload.value_template.indexOf('tvActivity') !== -1);
+  });
+  var display = entities.filter(function (e) { return e.id === 'display_state'; })[0].payload;
+  assert.strictEqual(display.device_class, 'enum');
+  assert.deepEqual(display.options, ['On', 'Screen off', 'Screen Saver', 'Always Ready', 'Standby', 'Off', 'Starting up']);
+  var states = require('../server/lib/names').POWER_STATES;
+  Object.keys(states).forEach(function (raw) {
+    var value = ha.tvActivityState({ powerState: { raw: raw } }, null).display_state;
+    assert.strictEqual(value, states[raw].display);
+    assert.ok(display.options.indexOf(value) !== -1);
+  });
+  assert.strictEqual(ha.tvActivityState({ powerState: { raw: 'FutureState' } }, null).display_state, null);
+
+  var cleared = [];
+  function published(player, disabled) {
+    return ha.filterWithholds(ha.buildEntities({ pfx: 'lgtv', universalMediaPlayer: player }), {
+      capabilities: { userEntities: { disabled: disabled } },
+      publishFn: function (topic, value, retained) {
+        if (value === '' && retained) cleared.push(topic);
+      }
+    }).map(function (e) { return e.id; });
+  }
+  var withPlayer = published(true, []);
+  assert.ok(withPlayer.indexOf('media_player') !== -1);
+  var withoutPlayer = published(false, []);
+  var hiddenPlayer = published(true, ['media_player']);
+  ['iptv_channel', 'iptv_programme'].forEach(function (id) {
+    assert.strictEqual(withPlayer.indexOf(id), -1);
+    assert.ok(cleared.indexOf('homeassistant/sensor/lg_tv/' + id + '/config') !== -1);
+    assert.ok(withoutPlayer.indexOf(id) !== -1);
+    assert.ok(hiddenPlayer.indexOf(id) !== -1);
+  });
+  assert.strictEqual(published(false, ['iptv_channel']).indexOf('iptv_channel'), -1);
+})();
+
+(function testTvChannels() {
+  function ids(channels) {
+    return ha.buildEntities({ pfx: 'lgtv', tvChannels: channels }).filter(function (e) { return /^channel(_|$)/.test(e.id); });
+  }
+  assert.strictEqual(ids().length, 0);
+  assert.strictEqual(ids([]).length, 0, 'a TV without channels of its own gets none');
+  var got = ids(['1 BBC One', '2 BBC Two']);
+  assert.deepEqual(got.map(function (e) { return e.type + '.' + e.id; }), ['select.channel', 'button.channel_up', 'button.channel_down']);
+  assert.deepEqual(got[0].payload.options, ['1 BBC One', '2 BBC Two']);
+  assert.strictEqual(got[0].payload.command_topic, 'lgtv/command/tvChannel');
+  assert.strictEqual(got[0].payload.value_template, undefined, 'the list is not in a template too');
+  assert.deepEqual(got.slice(1).map(function (e) { return e.payload.command_topic + ' ' + e.payload.payload_press; }), ['lgtv/command/channel up', 'lgtv/command/channel down']);
+})();
+
+(function testUsbPower() {
+  function got(on) { return ha.buildEntities({ pfx: 'lgtv', usbPower: on }).filter(function (e) { return e.id === 'usb_power'; }); }
+  assert.strictEqual(got(false).length, 0, 'only where the TV has the switches');
+  assert.strictEqual(got(true)[0].type, 'switch');
+  assert.strictEqual(got(true)[0].payload.command_topic, 'lgtv/command/usbPower');
+})();
+
 // 1. Categories and catalog integrity
 (function testCategoriesIntegrity() {
   assert.strictEqual(Array.isArray(ha.HA_CATEGORIES), true);
@@ -37,6 +122,18 @@ console.log('Running test-ha.js ...');
     var cat = ha.ENTITY_CATEGORIES[key];
     assert.strictEqual(!!catMap[cat], true, 'Category mapping ' + key + ' maps to unknown category: ' + cat);
   }
+
+  // The extra LG settings categories start off, and their rows enable once on.
+  var entryById = {};
+  ha.LG_SETTING_ENTITIES.forEach(function (e) { entryById[e.id] = e; });
+  ['picture_settings', 'sound_settings', 'input_settings', 'other_settings'].forEach(function (id) {
+    var def = ha.HA_CATEGORIES.filter(function (c) { return c.id === id; })[0];
+    assert.strictEqual(def && def.offByDefault, true, id + ' starts off');
+    assert.ok(ha.HA_ENTITIES.some(function (e) { return e.cat === id; }), id + ' has entities');
+  });
+  ['contrast', 'support_atmos', 'deep_color', 'pointer_speed'].forEach(function (id) {
+    assert.strictEqual(entryById[id] && entryById[id].enabled, true, id + ' is enabled when its category is on');
+  });
 
   console.log('  ✓ Category definitions and entity catalogue are valid');
 })();
@@ -107,10 +204,11 @@ console.log('Running test-ha.js ...');
   assert.strictEqual(picEntity.payload.options.indexOf('Cinema') !== -1, true);
   assert.strictEqual(picEntity.payload.options.indexOf('Game') !== -1, true);
 
-  // TV Speaker + Bluetooth's surround variant adds no option, and
-  // the option sets the setting's key.
+  // Volume service aliases must leave a single choice that sends LG's setting key.
   var outEntity = null;
   baseEntities.forEach(function (e) { if (e.id === 'sound_output') outEntity = e; });
+  assert.strictEqual(outEntity.payload.options.filter(function (o) { return o === 'Bluetooth'; }).length, 1);
+  assert.ok(outEntity.payload.command_template.indexOf('"Bluetooth":"bt_soundbar"') !== -1);
   var btOptions = outEntity.payload.options.filter(function (o) { return o === 'TV Speaker + Bluetooth'; });
   assert.strictEqual(btOptions.length, 1);
   assert.ok(outEntity.payload.command_template.indexOf('"TV Speaker + Bluetooth":"tv_speaker_bluetooth"') !== -1);
@@ -187,6 +285,13 @@ console.log('Running test-ha.js ...');
   assert.strictEqual(!msIds.gpu_clock, true, 'hasGpuClock:false withholds gpu_clock');
   assert.strictEqual(msIds.on_timer && msIds.off_timer, true, 'timers not yet read keeps both timer switches');
 
+  // Home Assistant warns about a sensor with a device class and no unit (#2342).
+  getEntities().forEach(function (e) {
+    if (e.type !== 'sensor' || !e.payload.device_class || /^(timestamp|enum|date)$/.test(e.payload.device_class)) return;
+    assert.ok(e.payload.unit_of_measurement, e.id + ' has device class ' + e.payload.device_class + ' and needs a unit');
+  });
+  assert.strictEqual(getEntities().filter(function (e) { return e.id === 'ambient_light'; })[0].payload.unit_of_measurement, 'lx');
+
   // A TV with an On Timer and no Off Timer, once its settings have been read
   var timerIds = {};
   ha.filterWithholds(getEntities(), { capabilities: { isOled: true, hasOnTimer: true, hasOffTimer: false } })
@@ -220,6 +325,26 @@ console.log('Running test-ha.js ...');
   assert.strictEqual(!ufIds.mute, true, 'controls:false withholds mute');
   assert.strictEqual(!ufIds.cpu_load, true, 'disabled cpu_load withholds cpu_load');
   assert.strictEqual(ufIds.memory_usage, true, 'other categories remain untouched');
+
+  // The additional LG settings categories stay off until turned on, and their
+  // entities are not born disabled.
+  var extraRows = [
+    { id: 'contrast', type: 'number', value: 50, min: 0, max: 100 },
+    { id: 'soundMode', type: 'choice', value: 'standard', choices: [{ value: 'standard', label: 'Standard' }] },
+    { id: 'deepColor', type: 'choice', value: 'off', choices: [{ value: 'off', label: 'Off' }] },
+    { id: 'pointerSpeed', type: 'choice', value: 'slow', choices: [{ value: 'slow', label: 'Slow' }] }
+  ];
+  var extra = ha.buildEntities({ pfx: 'lgtv', lgRows: extraRows });
+  var extraPayload = {};
+  extra.forEach(function (e) { extraPayload[e.id] = e.payload; });
+  assert.strictEqual(extraPayload.contrast.enabled_by_default, undefined, 'a new settings entity is enabled once published');
+  var offIds = ha.filterWithholds(extra, { capabilities: { userEntities: {} } }).map(function (e) { return e.id; });
+  assert.strictEqual(offIds.indexOf('contrast'), -1, 'picture_settings off withholds contrast');
+  assert.strictEqual(offIds.indexOf('deep_color'), -1, 'input_settings off withholds deep_color');
+  assert.ok(offIds.indexOf('sound_mode') !== -1, 'an existing category stays on');
+  var onIds = ha.filterWithholds(extra, { capabilities: { userEntities: { picture_settings: true } } }).map(function (e) { return e.id; });
+  assert.ok(onIds.indexOf('contrast') !== -1, 'picture_settings on publishes contrast');
+  assert.strictEqual(onIds.indexOf('deep_color'), -1, 'input_settings still off withholds deep_color');
 
   console.log('  ✓ filterWithholds properly respects panel capabilities, hardware sensors, and user preferences');
 })();
@@ -346,6 +471,23 @@ console.log('Running test-ha.js ...');
   assert.strictEqual(kept.length, 1, 'filed under Controls, not Diagnostics');
   assert.strictEqual(ha.buildEntities({ pfx: 'test/tv' }).filter(function (e) { return e.id === 'piccap'; }).length, 0);
   console.log('  ✓ PicCap Capture is a switch only while PicCap answers');
+})();
+
+// Picture profiles by name, only while there are any
+(function testPictureProfiles() {
+  function select(profiles) {
+    return ha.buildEntities({ pfx: 'test/tv', pictureProfiles: profiles }).filter(function (e) { return e.id === 'picture_profile'; });
+  }
+  var on = select([{ id: 'p1', called: 'Day' }, { id: 'p3', called: 'Late "film"' }]);
+  assert.strictEqual(on.length, 1);
+  assert.deepEqual(on[0].payload.options, ['Day', 'Late "film"']);
+  assert.strictEqual(on[0].payload.command_topic, 'test/tv/command/picture_profile');
+  assert.ok(on[0].payload.command_template.indexOf(JSON.stringify({ 'Day': 'p1', 'Late "film"': 'p3' })) !== -1, 'a name is sent as its id');
+  assert.ok(on[0].payload.value_template.indexOf('value_json.get("picture_profile")') !== -1);
+  assert.strictEqual(select([]).length, 0);
+  assert.strictEqual(select(undefined).length, 0);
+  assert.ok(ha.HA_ENTITIES.some(function (e) { return e.id === 'picture_profile' && e.cat === 'controls'; }));
+  console.log('  ✓ Picture Profile lists the saved profiles, and is there only with one');
 })();
 
 // OLED Light as a slider, and the remote's D-pad as buttons
@@ -532,7 +674,7 @@ console.log('Running test-ha.js ...');
   assert.strictEqual(live.pausable, false, 'no pausing without the live TV pause setting');
   assert.strictEqual(ha.mediaPlayerState(pub, '', { name: 'TVP 1', pausable: true }).pausable, true);
   assert.strictEqual(idle.pausable, null, 'nothing to say without a channel');
-  assert.strictEqual(live.stoppable, false, 'Internet TV has no stop');
+  assert.strictEqual(live.stoppable, false, 'IPTV has no stop');
   assert.strictEqual(idle.stoppable, null);
   assert.strictEqual(live.app_name, 'IPTV');
   assert.strictEqual(idle.source, 'home', 'the app, when no channel plays');
@@ -548,7 +690,7 @@ console.log('Running test-ha.js ...');
   assert.strictEqual(show.media_position, 600);
   assert.strictEqual(show.media_position_updated_at, Math.round((start + 600000) / 1000));
   assert.strictEqual(ha.mediaPlayerState(pub, 'http://tv:8082/icons/', { name: 'TVP 1', logoUrl: null }).media_image_url, 'http://tv:8082/icons/com.webos.app.home.png');
-  console.log('  ✓ The media player state carries the Internet TV channel as its title, and none without one');
+  console.log('  ✓ The media player state carries the IPTV channel as its title, and none without one');
 })();
 
 (function () {
@@ -584,7 +726,7 @@ console.log('Running test-ha.js ...');
   console.log('  ✓ the Sound Mode selector lists the TV\'s own sound mode row');
 })();
 
-// Internet TV is one more source of the card where there is a lineup, and opens
+// IPTV is one more source of the card where there is a lineup, and opens
 // its guide on Glasshouse Home through its own key, as a channel opens through play_media
 (function () {
   function sources(channels) {
@@ -594,10 +736,16 @@ console.log('Running test-ha.js ...');
   assert.ok(!sources([]).some(function (s) { return s.name === 'IPTV'; }), 'no IPTV source without a lineup');
   var iptv = sources([{ id: 'p1:ab', name: 'TVP 1' }]).filter(function (s) { return s.name === 'IPTV'; });
   assert.deepEqual(iptv, [{ id: 'iptv', name: 'IPTV', key: 'openInternetTv' }]);
-  console.log('  ✓ IPTV is a source of the media player where there is an Internet TV lineup');
+  var withApp = ha.buildEntities({ pfx: 'test/tv', universalMediaPlayer: true, channels: [{ id: 'p1:ab', name: 'TVP 1' }],
+    installedApps: [{ id: 'netflix', title: 'Netflix' }, { id: 'com.tvweb.iptv', title: 'Glasshouse IPTV' }] })
+    .filter(function (e) { return e.type === 'media_player'; })[0].payload.sources;
+  assert.ok(withApp.some(function (s) { return s.name === 'Netflix'; }));
+  assert.ok(!withApp.some(function (s) { return s.id === 'com.tvweb.iptv' || s.name === 'Glasshouse IPTV'; }),
+    'Glasshouse IPTV is the IPTV source, not a second one');
+  console.log('  ✓ IPTV is a source of the media player where there is an IPTV lineup');
 })();
 
-// Internet TV in front with no channel on, its guide open: the source is IPTV and
+// IPTV in front with no channel on, its guide open: the source is IPTV and
 // the selector lists the channels, with none picked
 (function () {
   var pub = { app: 'com.webos.app.home', lgs: { soundMode: 'standard' } };
@@ -623,6 +771,25 @@ console.log('Running test-ha.js ...');
   assert.strictEqual(conf.availability_template, undefined, 'the integration has no template support');
   assert.strictEqual(conf.availability, undefined);
   console.log('  ✓ the media player reads off and asleep as not available, and online as available');
+})();
+
+// Building discovery entities reads the screen saver catalog once rather than
+// rescanning per RENAMED entry.
+(function testSingleScreensaverCatalogRead() {
+  var screensavers = require('../server/lib/screensavers');
+  var origCatalog = screensavers.catalog;
+  var calls = 0;
+  screensavers.catalog = function () {
+    calls++;
+    return origCatalog.apply(screensavers, arguments);
+  };
+  try {
+    ha.buildEntities({ pfx: 'test/tv', allowControl: true });
+    assert.strictEqual(calls, 1, 'buildEntities reads screensavers.catalog() once');
+  } finally {
+    screensavers.catalog = origCatalog;
+  }
+  console.log('  ✓ buildEntities scans the screen saver catalog only once');
 })();
 
 console.log('ALL test-ha.js assertions passed!\n');

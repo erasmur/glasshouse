@@ -2,7 +2,8 @@
 /*
  * lib/art.js - The pictures the Picture frame screen saver (id "art") shows: the owner's own,
  * uploaded from the browser, paintings from museum collections in the public
- * domain, and folders on the home network's media servers (lib/dlna).
+ * domain, folders on the home network's media servers (lib/dlna), and the
+ * owner's Immich albums (lib/immich).
  * Strict ES5 for Node 0.12.2 on webOS 4.
  *
  * The screen saver asks next() for each picture and is handed an address on
@@ -23,13 +24,31 @@
 var fs = require('fs');
 var path = require('path');
 var crypto = require('crypto');
-var execFile = require('child_process').execFile;
+var execFile = require('./children').execFile;
 var util = require('./util');
 var installer = require('./installer');
 var msg = require('./say').msg;
 var fetchMod = require('./fetch');
 var wallpapers = require('./home-wallpapers');
-var dlna = require('./dlna');
+/** @type {typeof import('./dlna') | null} */
+var dlnaMod = null;
+function getDlna() {
+  if (!dlnaMod) dlnaMod = require('./dlna');
+  return dlnaMod;
+}
+/** @type {typeof import('./immich') | null} */
+var immichMod = null;
+var immichInitOpts = null;
+function getImmich() {
+  if (!immichMod) {
+    immichMod = require('./immich');
+    immichMod.init(immichInitOpts || { stateDir: stateDir });
+  }
+  return immichMod;
+}
+function immichPresent() {
+  return !!immichMod || fs.existsSync(path.join(stateDir, 'art-immich.json'));
+}
 
 var stateDir = '/var/lib/tvweb';
 var uploadsDir, cacheDir, settingsFile, queueFile;
@@ -56,7 +75,9 @@ var PICK_TRIES = 5;
 var SECONDS = [30, 60, 120, 300, 600, 900, 1800, 3600];
 var FITS = ['fit', 'fill'];
 var CAPTIONS = ['brief', 'always', 'off'];
-var DEFAULTS = { mine: true, collections: [], folders: [], seconds: 600, fit: 'fit', caption: 'brief' };
+var DEFAULTS = { mine: true, fileNames: false, collections: [], folders: [], seconds: 600, fit: 'fit', caption: 'brief' };
+// A label of the owner's own, kept beside its picture as <id>.json: as long as a collection's.
+var LABEL_LIMITS = { title: 200, artist: 120, date: 60 };
 
 var CLEVELAND_API = 'https://openaccess-api.clevelandart.org/api/artworks/';
 var CLEVELAND_CDN = /^https:\/\/openaccess-cdn\.clevelandart\.org\/[A-Za-z0-9._\/-]+\.jpg$/;
@@ -157,6 +178,7 @@ var totals = {};          // department -> how many works the query has
 var filling = false, lastError = '', uploading = false;
 var turn = 0;             // alternates between the owner's own and the collections
 var deck = [];            // the owner's own, shuffled, still to show
+var labels = {};          // the owner's own that have a label: id -> { title, artist, date }
 var downloadFn = function (url, file, cb) { fetchMod.download(url, file, {}, cb); };
 var getJsonFn = fetchMod.getJson;
 var freeFn = function (dir, cb) {
@@ -177,6 +199,7 @@ function readSettings(raw) {
   var s = copy(DEFAULTS);
   if (!raw || typeof raw !== 'object') return s;
   if (typeof raw.mine === 'boolean') s.mine = raw.mine;
+  if (typeof raw.fileNames === 'boolean') s.fileNames = raw.fileNames;
   if (Array.isArray(raw.collections)) {
     s.collections = raw.collections.filter(function (id, i, all) {
       return collectionById(id) && all.indexOf(id) === i;
@@ -238,9 +261,13 @@ function init(opts) {
   watchTimer = null; watching = false;
   filling = false; lastError = ''; uploading = false; turn = 0;
   servers = {}; listings = {};
+  immichInitOpts = { stateDir: stateDir, request: opts.immichRequest, lookup: opts.immichLookup };
+  if (immichMod) immichMod.init(immichInitOpts);
+  else if (fs.existsSync(path.join(stateDir, 'art-immich.json'))) getImmich();
   var raw = null;
   try { raw = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch (e) {}
   settings = readSettings(raw);
+  labels = readLabels();
   readQueue();
 }
 
@@ -286,14 +313,68 @@ function pictures() {
     .sort();
 }
 
+/*
+ * A label as kept: its title, artist and date on one line each, cut to their
+ * lengths, or null where all three are empty, as a picture shows none then.
+ */
+function readLabel(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  var label = {}, any = false;
+  Object.keys(LABEL_LIMITS).forEach(function (k) {
+    label[k] = typeof raw[k] === 'string' ? raw[k].replace(/\s+/g, ' ').trim().slice(0, LABEL_LIMITS[k]) : '';
+    if (label[k]) any = true;
+  });
+  return any ? label : null;
+}
+
+function labelFile(id) { return path.join(uploadsDir, id + '.json'); }
+
+function readLabels() {
+  var found = {};
+  pictures().forEach(function (id) {
+    var label = null;
+    try { label = readLabel(JSON.parse(fs.readFileSync(labelFile(id), 'utf8'))); } catch (e) {}
+    if (label) found[id] = label;
+  });
+  return found;
+}
+
+function dropLabel(id) {
+  try { fs.unlinkSync(labelFile(id)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  delete labels[id];
+}
+
+// A file name's date at its end: ", 1889", ", c. 1503-1519" or " (1889)".
+var NAME_DATE = '(?:(?:c\\.|ca\\.|circa)\\s*)?\\d{3,4}(?:\\s*[-\u2013]\\s*\\d{2,4})?';
+var NAME_ENDS_IN_DATE = new RegExp('^(.+?)(?:,\\s*(' + NAME_DATE + ')|\\s*\\((' + NAME_DATE + ')\\))$', 'i');
+
+/*
+ * A picture's label from its file's name: "Vincent van Gogh - The Starry
+ * Night, 1889.jpg" gives all three, "The Starry Night.jpg" the title alone.
+ */
+function nameLabel(name) {
+  var words = String(name || '').slice(0, 300).replace(/\.[a-z0-9]{1,5}$/i, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  var label = { title: words, artist: '', date: '' };
+  var byWhom = /^(.+?)\s+[-\u2013\u2014]\s+(.+)$/.exec(words);
+  if (byWhom) { label.artist = byWhom[1]; label.title = byWhom[2]; }
+  var when = NAME_ENDS_IN_DATE.exec(label.title);
+  if (when) { label.title = when[1]; label.date = when[2] || when[3]; }
+  return readLabel(label);
+}
+
 /**
- * For the dashboard: the settings, the owner's pictures and the collections.
+ * For the dashboard: the settings, the owner's pictures and their labels, and
+ * the collections.
  */
 function status() {
+  var mine = pictures();
+  var mineLabels = {};
+  mine.forEach(function (id) { if (labels[id]) mineLabels[id] = labels[id]; });
   return {
     ok: true,
     settings: copy(settings),
-    pictures: pictures(),
+    pictures: mine,
+    labels: mineLabels,
     maxPictures: MAX_PICTURES,
     uploading: uploading,
     secondChoices: SECONDS.slice(),
@@ -305,6 +386,7 @@ function status() {
     }),
     folders: settings.folders.map(function (f) { return { key: f.key, server: f.server, title: f.title }; }),
     maxFolders: MAX_FOLDERS,
+    immich: immichPresent() ? getImmich().status() : null,
     fetching: filling,
     error: lastError || undefined
   };
@@ -313,7 +395,7 @@ function status() {
 function save(patch, cb) {
   if (!patch || typeof patch !== 'object') return cb({ ok: false, error: 'settings must be an object' });
   var next = copy(settings);
-  ['mine', 'collections', 'seconds', 'fit', 'caption'].forEach(function (k) {
+  ['mine', 'fileNames', 'collections', 'seconds', 'fit', 'caption'].forEach(function (k) {
     if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k];
   });
   var read = readSettings(next);
@@ -325,9 +407,9 @@ function save(patch, cb) {
   commit(read, cb);
 }
 
-// The collections and network folders pictures are fetched from.
+// The collections, network folders and Immich albums pictures are fetched from.
 function sources() {
-  return settings.collections.concat(settings.folders.map(function (f) { return f.key; }));
+  return settings.collections.concat(settings.folders.map(function (f) { return f.key; }), immichPresent() ? getImmich().sources() : []);
 }
 
 /*
@@ -339,6 +421,11 @@ function commit(next, cb) {
   settings = next;
   try { util.writeJsonAtomic(settingsFile, settings); }
   catch (e) { return cb({ ok: false, error: e.message }); }
+  sourcesChanged(before);
+  cb(status());
+}
+
+function sourcesChanged(before) {
   var now = sources();
   var dropped = before.filter(function (id) { return now.indexOf(id) === -1; });
   if (dropped.length) {
@@ -349,9 +436,35 @@ function commit(next, cb) {
     });
     saveQueue();
   }
+  // The owner's own photos go with their album or server, those shown lately too.
+  history.forEach(function (h) {
+    if (h.key && /^im-/.test(h.collection || '') && dropped.indexOf(h.collection) !== -1) util.unlinkQuiet(cacheFile(h.key));
+  });
   lastError = '';
   fill();
-  cb(status());
+}
+
+/*
+ * Immich, from the dashboard: { connect: { url, key } }, { list: true },
+ * { albums: [ids] } or { forget: true }. The albums are asked for with a POST,
+ * as their names are not for a page that may only read.
+ */
+function setImmich(body, cb) {
+  var before = sources();
+  function done(r) {
+    if (!r.ok) return cb(r);
+    sourcesChanged(before);
+    var st = status();
+    if (r.albums) st.albums = r.albums;
+    cb(st);
+  }
+  if (body.connect && typeof body.connect === 'object') return getImmich().connect(body.connect, done);
+  if (body.list === true) return getImmich().list(done);
+  if (Array.isArray(body.albums)) return getImmich().choose(body.albums, done);
+  if (body.forget === true) {
+    return done(getImmich().forget() ? { ok: true } : { ok: false, error: msg('srv.immich.save', 'Immich could not be saved on the TV.') });
+  }
+  cb({ ok: false, error: 'nothing to do' });
 }
 
 /*
@@ -360,7 +473,7 @@ function commit(next, cb) {
  */
 var servers = {};
 function findServers(cb) {
-  dlna.discover(function (err, list) {
+  getDlna().discover(function (err, list) {
     (list || []).forEach(function (sv) { servers[sv.udn] = sv; });
     cb({ ok: true, servers: (list || []).map(function (sv) { return { udn: sv.udn, name: sv.name }; }) });
   });
@@ -372,7 +485,7 @@ function findServers(cb) {
 function browseFolder(udn, id, cb) {
   var sv = servers[udn];
   if (!sv) return cb({ ok: false, error: msg('srv.art.serverGone', 'Look for media servers again: this one was not found.') });
-  dlna.browse(sv.control, id || '0', MAX_FETCH_SIDE, function (err, r) {
+  getDlna().browse(sv.control, id || '0', MAX_FETCH_SIDE, function (err, r) {
     if (err) return cb({ ok: false, error: msg('srv.art.browseFailed', 'Could not open the folder: {error}', { error: err.message }) });
     cb({ ok: true, folders: r.folders, pictures: r.pictures.length, total: r.total });
   });
@@ -407,15 +520,17 @@ function newPictureId() {
 
 /*
  * One more picture of the owner's own, a JPEG the browser made at 1920 x 1080
- * or less, under a name made here.
+ * or less, under a name made here. name is the file's name as picked, its
+ * label where the owner asks for labels from file names.
  */
-function upload(req, cb) {
+function upload(req, name, cb) {
   function refused(text, code) { cb({ ok: false, error: text, status: code || 400 }); }
   if (uploading) return refused(msg('srv.art.uploading', 'Wait for the last picture to finish uploading.'), 409);
   if (pictures().length >= MAX_PICTURES) {
     return refused(msg('srv.art.full', 'The picture frame holds {max} of your pictures. Remove one to add another.', { max: MAX_PICTURES }), 409);
   }
   uploading = true;
+  var label = settings.fileNames ? nameLabel(name) : null;
   function finish(text, code) {
     uploading = false;
     if (text) return refused(text, code);
@@ -433,11 +548,15 @@ function upload(req, cb) {
       if (free === null || free < buf.length + 20 * 1024 * 1024) {
         return finish(msg('srv.art.space', 'The TV does not have enough free space for the picture.'), 507);
       }
-      var file = path.join(uploadsDir, newPictureId() + '.jpg'), staging = file + '.part';
+      var id = newPictureId();
+      var file = path.join(uploadsDir, id + '.jpg'), staging = file + '.part';
       fs.writeFile(staging, buf, { mode: parseInt('600', 8) }, function (err) {
         if (err) { util.unlinkQuiet(staging); return finish(err.message, 500); }
+        // The label before the picture, so the picture never shows without it.
+        try { if (label) { util.writeJsonAtomic(labelFile(id), label); labels[id] = label; } }
+        catch (e) { util.unlinkQuiet(staging); return finish(e.message, 500); }
         fs.rename(staging, file, function (err2) {
-          if (err2) util.unlinkQuiet(staging);
+          if (err2) { util.unlinkQuiet(staging); util.unlinkQuiet(labelFile(id)); delete labels[id]; }
           finish(err2 && err2.message, err2 ? 500 : null);
         });
       });
@@ -453,9 +572,30 @@ function remove(id, cb) {
   try {
     (id !== undefined ? [id] : all).forEach(function (one) {
       try { fs.unlinkSync(path.join(uploadsDir, one + '.jpg')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      dropLabel(one);
     });
   } catch (e) { return cb({ ok: false, error: e.message }); }
   deck = [];
+  cb(status());
+}
+
+/*
+ * One of the owner's pictures given a label: { title, artist, date }, each
+ * optional. With all three empty it has none again.
+ */
+function setLabel(id, raw, cb) {
+  if (pictures().indexOf(id) === -1) return cb({ ok: false, error: 'unknown picture' });
+  var parts = Object.keys(LABEL_LIMITS);
+  if (!raw || typeof raw !== 'object' || parts.some(function (k) { return raw[k] !== undefined && typeof raw[k] !== 'string'; })) {
+    return cb({ ok: false, error: 'invalid label' });
+  }
+  var label = readLabel(raw);
+  try {
+    if (!label) dropLabel(id);
+    else { util.writeJsonAtomic(labelFile(id), label); labels[id] = label; }
+  } catch (e) { return cb({ ok: false, error: e.message }); }
+  // Previous goes back to it with its new label.
+  history.forEach(function (h) { if (h.id === 'p-' + id) h.info = label; });
   cb(status());
 }
 
@@ -479,7 +619,7 @@ function image(id) {
   return null;
 }
 
-// "Claude Monet (French, 1840–1926)" as "Claude Monet".
+// "Claude Monet (French, 1840-1926)" as "Claude Monet".
 function artistName(creators) {
   if (!Array.isArray(creators) || !creators.length) return '';
   var d = String((creators[0] && creators[0].description) || '');
@@ -550,20 +690,33 @@ function inQueue(key) {
   return false;
 }
 
+// How much of a repeat a picture would be: 0 for none, 1 shown lately, 2 on screen now, 3 already waiting.
+function shownRank(key) {
+  if (inQueueOnly(key)) return 3;
+  if (history[pos] && history[pos].key === key) return 2;
+  return recent.indexOf(key) !== -1 || inQueue(key) ? 1 : 0;
+}
+
+/*
+ * Whether a fetched file is a JPEG the TV can show. What follows the picture,
+ * such as an HDR photo's gain map, is cut off.
+ */
 function readJpegFile(file) {
-  var buf;
   try {
     var st = fs.statSync(file);
     if (!st.isFile() || st.size > MAX_FETCH) return false;
-    buf = fs.readFileSync(file);
+    var buf = fs.readFileSync(file);
+    var end = wallpapers.jpegEnd(buf, MAX_FETCH_SIDE, MAX_FETCH_SIDE);
+    if (end && end < buf.length) fs.writeFileSync(file, buf.slice(0, end));
+    return end > 0;
   } catch (e) { return false; }
-  return wallpapers.validJpeg(buf, MAX_FETCH_SIDE, MAX_FETCH_SIDE);
 }
 
 /*
  * Fetches ahead until QUEUE pictures from the picked collections are waiting,
- * one at a time. A failure stops it until the next ask, and is shown on the
- * dashboard.
+ * one at a time. A picture that cannot be shown is passed over for another at
+ * once, a few in a row. Any other failure stops it until the next ask, and is
+ * shown on the dashboard.
  */
 // Linked Art's English name of a kind, else the first.
 function englishName(names, kind) {
@@ -663,13 +816,13 @@ function folderPictures(f, cb) {
   var l = listings[f.key];
   if (l && Date.now() - l.at < LISTING_MS) return cb(null, l.pictures);
   function list(control, again) {
-    dlna.browse(control, f.id, MAX_FETCH_SIDE, function (err, r) {
+    getDlna().browse(control, f.id, MAX_FETCH_SIDE, function (err, r) {
       if (!err) {
         listings[f.key] = { at: Date.now(), pictures: r.pictures };
         return cb(null, r.pictures);
       }
       if (!again) return cb(err);
-      dlna.discover(function (e2, found) {
+      getDlna().discover(function (e2, found) {
         var sv = (found || []).filter(function (o) { return o.udn === f.udn; })[0];
         if (!sv) return cb(err);
         servers[sv.udn] = sv;
@@ -679,7 +832,7 @@ function folderPictures(f, cb) {
       });
     });
   }
-  dlna.describe(f.location, function (err, d) {
+  getDlna().describe(f.location, function (err, d) {
     if (err || d.udn !== f.udn) return list(null, true);
     list(d.control, true);
   });
@@ -740,10 +893,14 @@ var getTextFn = function (url, cb) {
   });
 };
 
+var HTML_ENTITIES = { nbsp: ' ', amp: '&', quot: '"', apos: '\'', lt: '<', gt: '>' };
 function plain(htmlText) {
-  return String(htmlText || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, '\'').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(+n); })
+  return String(htmlText || '').replace(/<[^>]*>/g, ' ')
+    .replace(/&(?:(nbsp|amp|quot|apos|lt|gt)|#0?39|#(\d+));/g, function (m, name, dec) {
+      if (name) return HTML_ENTITIES[name];
+      if (dec) return String.fromCharCode(+dec);
+      return '\'';
+    })
     .replace(/\s+/g, ' ').trim();
 }
 
@@ -927,10 +1084,18 @@ function pickFrom(source, cb) {
   if (c) return c.museum === 'rijks' ? pickRijks(c, cb) : pickCleveland(c, cb);
   var f = folderByKey(source);
   if (f) return pickFolder(f, cb);
+  if (immichPresent() && getImmich().has(source)) return getImmich().pick(source, shownRank, cb);
   cb(null, null);
 }
 
 function fetchTo(pick, part, cb) {
+  if (pick.immich) {
+    return getImmich().fetch(pick.immich, function (err, buf) {
+      if (err) return cb(err);
+      // The owner's own photo: for root alone.
+      fs.writeFile(part, buf, { mode: 384 }, cb);
+    });
+  }
   if (!pick.local) {
     var urls = [pick.url].concat(pick.also || []);
     return (function attempt(i, lastErr) {
@@ -941,13 +1106,14 @@ function fetchTo(pick, part, cb) {
       });
     })(0, null);
   }
-  dlna.fetchFile(pick.url, MAX_FETCH, function (err, buf) {
+  getDlna().fetchFile(pick.url, MAX_FETCH, function (err, buf) {
     if (err) return cb(err);
     fs.writeFile(part, buf, cb);
   });
 }
 
-function fill() {
+/** @param {number=} refused how many were passed over just before */
+function fill(refused) {
   var all = sources();
   if (filling || !all.length || queue.length >= QUEUE) return;
   filling = true;
@@ -957,7 +1123,9 @@ function fill() {
     filling = false;
     if (err) {
       var detail = String(err.message || err);
-      lastError = folder
+      lastError = /^im-/.test(source)
+        ? 'Immich: ' + detail
+        : folder
         ? msg('srv.art.folderFailed', 'Could not fetch a picture from {folder}: {error}', { folder: folder.title || folder.server, error: detail })
         : msg('srv.art.fetchFailed', 'Could not fetch a painting: {error}', { error: detail });
       return;
@@ -968,6 +1136,7 @@ function fill() {
   pickFrom(source, function (err, pick) {
     if (err) return done(err);
     if (!pick) {
+      if (/^im-/.test(source)) return done(new Error(msg('srv.immich.empty', 'One of the albums holds no pictures.')));
       return done(new Error(folder ? msg('srv.art.folderEmpty', 'it holds no JPEG pictures') : 'no painting of a size for the screen was found'));
     }
     try { if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir); }
@@ -978,7 +1147,12 @@ function fill() {
       }
       var file = cacheFile(pick.key), part = file + '.part';
       fetchTo(pick, part, function (err2) {
-        if (err2 || !readJpegFile(part)) {
+        if (err2 ? err2.refused : !readJpegFile(part)) {
+          util.unlinkQuiet(part);
+          var count = (refused || 0) + 1;
+          if (count < PICK_TRIES) { filling = false; return fill(count); }
+        }
+        if (err2 || !fs.existsSync(part)) {
           util.unlinkQuiet(part);
           return done(err2 || new Error(msg('srv.art.notJpeg', 'the picture was not a JPEG the TV can show')));
         }
@@ -1008,7 +1182,8 @@ function nextOwn() {
   if (!all.length) return null;
   deck = deck.filter(function (id) { return all.indexOf(id) !== -1; });
   if (!deck.length) deck = shuffled(all);
-  return { id: 'p-' + deck.shift(), info: null };
+  var id = deck.shift();
+  return { id: 'p-' + id, info: labels[id] || null };
 }
 
 function nextCollection() {
@@ -1017,7 +1192,7 @@ function nextCollection() {
   recent.push(item.key);
   if (recent.length > RECENT) recent = recent.slice(-RECENT);
   saveQueue();
-  return { id: 'c-' + item.key, info: item.info, key: item.key };
+  return { id: 'c-' + item.key, info: item.info, key: item.key, collection: item.collection };
 }
 
 /*
@@ -1026,7 +1201,7 @@ function nextCollection() {
  */
 function remember(pick) {
   history = history.slice(0, pos + 1);
-  history.push({ id: pick.id, info: pick.info, key: pick.key || null });
+  history.push({ id: pick.id, info: pick.info, key: pick.key || null, collection: pick.collection || null });
   while (history.length > HISTORY) {
     var old = history.shift();
     if (old.key && !inQueueOnly(old.key)) util.unlinkQuiet(cacheFile(old.key));
@@ -1145,6 +1320,8 @@ module.exports = {
   save: save,
   upload: upload,
   remove: remove,
+  setLabel: setLabel,
+  nameLabel: nameLabel,
   image: image,
   next: next,
   go: go,
@@ -1162,6 +1339,7 @@ module.exports = {
   browseFolder: browseFolder,
   addFolder: addFolder,
   removeFolder: removeFolder,
+  setImmich: setImmich,
   COLLECTIONS: COLLECTIONS,
   MAX_PICTURES: MAX_PICTURES
 };

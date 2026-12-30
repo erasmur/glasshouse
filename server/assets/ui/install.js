@@ -140,6 +140,11 @@ function renderCatalog() {
   const apps = d.apps || [];
   const writable = !appsData || appsData.writable !== false;
   q('apps-catalog-summary').textContent = d.ok ? t('apps.count', '{n} apps', { n: apps.length }) : '';
+  const updBtn = q('catalog-cat-updates');
+  const hasUpd = apps.some(a => a.state === 'update');
+  if (updBtn) updBtn.hidden = !hasUpd;
+  if (catalogCategory === 'updates' && !hasUpd) setCatalogCategory('all');
+  if (typeof updateAppsOverview === 'function') updateAppsOverview();
   const msgEl = q('catalog-msg');
   msgEl.textContent = sentence(d.error);
   if (!d.ok) {
@@ -147,7 +152,7 @@ function renderCatalog() {
     return;
   }
   const term = q('catalog-search').value.trim().toLowerCase();
-  const shown = apps.filter(a => (catalogCategory === 'all' || appCategory(a) === catalogCategory) && matchesSearch(a, term));
+  const shown = apps.filter(a => (catalogCategory === 'all' || (catalogCategory === 'updates' ? a.state === 'update' : appCategory(a) === catalogCategory)) && matchesSearch(a, term));
   if (!shown.length) {
     list.innerHTML = `<div class="sub" style="padding:16px 0">${esc(t('apps.install.noMatch', 'No apps match.'))}</div>`;
     return;
@@ -401,8 +406,18 @@ function renderSideload() {
   if (disableBtn) disableBtn.hidden = !installSnap || installSnap.sideloadVia !== 'config';
   const cur = q('apps-sideload-summary');
   if (cur) cur.textContent = installSideload ? t('common.on', 'On') : t('common.off', 'Off');
+  const asking = !!installSnap && installSnap.sideloadAsk === 'waiting';
+  q('btn-sideload-enable').disabled = asking;
+  const said = q('sideload-ask');
+  said.textContent = asking ? t('apps.sideload.ask.waiting', 'Now allow it on the TV, with its remote.')
+    : !sideloadAsked ? ''
+    : installSnap.sideloadAsk === 'refused' ? t('apps.sideload.ask.refused', 'It was not allowed on the TV.')
+    : installSnap.sideloadAsk === 'unanswered' ? t('apps.sideload.ask.unanswered', 'Nobody answered on the TV.') : '';
+  said.hidden = !said.textContent;
   renderOtherCatalogs();
 }
+
+let sideloadAsked = false;   // this page had the TV ask, so it says how that ended
 
 async function toggleSideload(enable) {
   if (enable) {
@@ -419,8 +434,10 @@ async function toggleSideload(enable) {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) throw new Error(d.error || t('apps.sideload.failed', 'Could not update sideload setting'));
     installSideload = !!d.sideload;
-    if (installSnap) installSnap.sideloadVia = d.sideloadVia;
+    sideloadAsked = !!d.asking;
+    installSnap = Object.assign({}, installSnap, { sideloadVia: d.sideloadVia, sideloadAsk: d.asking ? 'waiting' : '' });
     renderSideload();
+    if (d.asking) pollInstall();
   } catch (e) {
     showErr(e.message);
   } finally {
@@ -440,11 +457,13 @@ function prepareInstallTarget(source, repo) {
   const targetAnchor = isSideload
     ? (installSideload ? q('sideload-box') : q('sideload-off'))
     : other ? q('apps-others-list') : q('apps-catalog-list');
-  // The preview goes with the status, so it is in the section that is open.
-  ['install-status', 'install-modal'].forEach(id => {
-    const el = q(id);
-    if (targetDisc && targetAnchor && el && el.parentElement !== targetDisc) targetDisc.insertBefore(el, targetAnchor);
-  });
+  const st = q('install-status');
+  // The status bar follows the section the install started from; #install-modal stays at #appspane root.
+  const foldBody = targetDisc && targetDisc.querySelector && targetDisc.querySelector('.apps-fold-body');
+  const host = foldBody || targetDisc;
+  if (host && targetAnchor && st && st.parentElement !== host && targetAnchor.parentElement === host) {
+    host.insertBefore(st, targetAnchor);
+  }
   return targetDisc;
 }
 
@@ -456,6 +475,7 @@ function renderInstall() {
   if (!s) return;
   const targetDisc = prepareInstallTarget(s.source, s.repo);
   if (s.state === 'awaiting-confirm' && s.preview) {
+    if (typeof setAppsSubView === 'function') setAppsSubView('catalog');
     if (targetDisc) targetDisc.open = true;
     if (panel.dataset.job !== s.jobId) {
       panel.dataset.job = s.jobId;
@@ -537,6 +557,7 @@ async function pollInstall() {
   if (INSTALL_BUSY[s.state] || s.state === 'awaiting-confirm') installOwn = true;
   renderInstall();
   if (INSTALL_BUSY[s.state]) installTimer = setTimeout(pollInstall, 1000);
+  else if (s.sideloadAsk === 'waiting') installTimer = setTimeout(pollInstall, 1500);
   else if (s.state === 'awaiting-confirm') installTimer = setTimeout(pollInstall, 5000);   // the preview expires
   const finished = s.state === 'installed' || s.state === 'error' || s.state === 'interrupted' || s.state === 'idle';
   if (installOwn && finished && (!was || was.state !== s.state || was.jobId !== s.jobId)) {
@@ -580,6 +601,11 @@ function renderOtherCatalogs() {
   q('catalog-add-form').hidden = !canChange;
   const labels = {};
   repos.forEach(r => { labels[r.url] = r.label; });
+  const otherDisc = q('disc-other-catalogs');
+  if (otherDisc && repos.length && !otherDisc._autoOpened) {
+    otherDisc._autoOpened = true;
+    otherDisc.open = true;
+  }
   q('apps-catalogs-repos').innerHTML = repos.map(r => `<div class="prot-row">
       <div class="prot-main">
         <div class="prot-title" translate="no">${esc(r.label)}</div>
